@@ -104,6 +104,7 @@ export class Session implements PreKeyHost {
   private pairing = deferred<Pairing>()
   private finished: Promise<void> = Promise.resolve()
   private clockOffsetMs = 0
+  private distrustsRoute = false
   private uploading = false
   /** When each stanza arrived, only while somebody measures it. */
   private readonly arrivals = new WeakMap<BinaryNode, number>()
@@ -339,9 +340,13 @@ export class Session implements PreKeyHost {
   }
 
   private async connectOnce(signal: AbortSignal): Promise<StreamEnd> {
+    const route = this.distrustsRoute ? undefined : this.credentials.route
     try {
-      this.stream = await Stream.open(this.streamHost(), signal)
+      this.stream = await Stream.open(this.streamHost(route), signal)
+      this.distrustsRoute = false
     } catch (cause) {
+      // A route can stop working, but it can also be the network: one attempt with it, one without.
+      this.distrustsRoute = route !== undefined
       // In case the server did not like that we already knew its key.
       this.credentials.serverKey = undefined
       const error =
@@ -368,12 +373,19 @@ export class Session implements PreKeyHost {
     if (this.isPaired) this.saveCredentials()
   }
 
-  private streamHost(): StreamHost {
+  private rememberRoute(route: Buffer): void {
+    if (this.credentials.route?.equals(route)) return
+    this.credentials.route = route
+    if (this.isPaired) this.saveCredentials()
+  }
+
+  private streamHost(route: Buffer | undefined): StreamHost {
     const { target, queryTimeoutMs } = this.options
     return {
       credentials: this.credentials,
       device: this.device,
       target,
+      route,
       queryTimeoutMs,
       afterCommit: action => {
         this.journal.afterCommit(action)
@@ -400,6 +412,7 @@ export class Session implements PreKeyHost {
         if (type === 'account_sync') this.devices.forget(this.account.jid)
         this.handler.onDirty(type)
       },
+      onRoute: next => this.rememberRoute(next),
       onCaughtUp: () => this.handler.onCaughtUp(),
       onDrain: () => this.journal.flush()
     }

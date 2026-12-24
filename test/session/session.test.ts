@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { SERVER_JID } from '../../src/binary/jid.ts'
 import { node } from '../../src/binary/node.ts'
 import { generateDhKeyPair } from '../../src/crypto/keys.ts'
-import { BannedError } from '../../src/errors.ts'
+import { ArgoticError, BannedError } from '../../src/errors.ts'
 import { HandshakeMessage, encode } from '../../src/proto/index.ts'
+import type { Credentials } from '../../src/session/credentials.ts'
 import { DEFAULT_VERSION } from '../../src/session/login.ts'
+import type { Session } from '../../src/session/session.ts'
 import { memoryStore } from '../../src/store/memory.ts'
 import { ServerHandshake, createServerIdentity } from '../../src/testing/noise.ts'
+import { Connection } from '../../src/transport/connection.ts'
 import { startNodeServer } from '../support/server.ts'
 import { createSession, pairSession, startServer, until } from '../support/session.ts'
 
@@ -127,6 +130,43 @@ test('introduces itself again if the server does not want to resume', async cont
   await session.start()
   const reasons = returning.states.map(state => 'reason' in state && state.reason?.code)
   assert.deepEqual(reasons.filter(Boolean), ['CONNECTION_CLOSED', 'HANDSHAKE_FAILED'])
+})
+
+test('comes back by the route that the server gave, also in another process', async context => {
+  const server = await startServer(context)
+  const routes = watchRoutes(context)
+  const store = memoryStore()
+  const session = await pairSession(
+    createSession(context, server, { store }),
+    server.phone('5215550001')
+  )
+  assert.deepEqual(routes, [undefined, undefined], 'one to link and another to log in')
+  await until(() => session.isOpen && storesRoute(session))
+  server.disconnectAll()
+  await until(() => !session.isOpen)
+  await session.start()
+  await session.stop()
+  await createSession(context, server, { store }).session.start()
+  assert.equal(routes.length, 4)
+  assert.match(routes[2]!, /^[0-9a-f]{12}$/)
+  assert.equal(routes[3], routes[2])
+})
+
+test('does without the route when it stops working, and tries it again later', async context => {
+  const server = await startServer(context)
+  const session = await pairSession(createSession(context, server), server.phone('5215550001'))
+  await until(() => storesRoute(session))
+  const routes = watchRoutes(context, route => route !== undefined)
+  server.disconnectAll()
+  await until(() => !session.isOpen)
+  await session.start()
+  assert.equal(routes.length, 2)
+  assert.notEqual(routes[0], undefined)
+  assert.equal(routes[1], undefined)
+  server.disconnectAll()
+  await until(() => !session.isOpen)
+  await session.start()
+  assert.notEqual(routes[2], undefined)
 })
 
 test('comes back after losing the connection', async context => {
@@ -308,3 +348,24 @@ test('updates its version when the server asks for it', async context => {
   await assert.rejects(session.start(), { code: 'CLIENT_OUTDATED' })
   assert.deepEqual(versions, [DEFAULT_VERSION[2], 42])
 })
+
+/** The route that each connection brings. The ones that `isBroken` accepts are cut. */
+function watchRoutes(
+  context: TestContext,
+  isBroken: (route: Buffer | undefined) => boolean = () => false
+): (string | undefined)[] {
+  const routes: (string | undefined)[] = []
+  const { open } = Connection
+  context.mock.method(Connection, 'open', (...args: Parameters<typeof open>) => {
+    const [{ route }] = args
+    routes.push(route?.toString('hex'))
+    if (!isBroken(route)) return open.apply(Connection, args)
+    return Promise.reject(new ArgoticError('CONNECTION_FAILED', 'The route is broken'))
+  })
+  return routes
+}
+
+function storesRoute(session: Session): boolean {
+  const { credentials } = session as unknown as { credentials: Credentials }
+  return credentials.route !== undefined
+}

@@ -5,7 +5,7 @@ import { encodeNode } from '../binary/encoder.ts'
 import type { BinaryNode } from '../binary/node.ts'
 import type { proto } from '../proto/index.ts'
 import { FRAME_HEADER_SIZE, FrameReader, writeFrameLength } from '../transport/frames.ts'
-import { CONNECTION_HEADER, type Ciphers } from '../transport/handshake.ts'
+import { CONNECTION_HEADER, ROUTE_MARK, type Ciphers } from '../transport/handshake.ts'
 import { FrameCipher } from '../transport/noise.ts'
 import { ServerHandshake, type Login, type ServerIdentity } from './noise.ts'
 import { ServerSocket } from './websocket.ts'
@@ -21,6 +21,8 @@ export class ServerConnection {
   /** Both are known once the handshake ends. */
   clientKey: Buffer = Buffer.alloc(0)
   clientPayload: proto.ClientPayload = {}
+  /** What the client says to know about the way here. */
+  route: Buffer | undefined
 
   private readonly identity: ServerIdentity
   private readonly handler: ServerConnectionHandler
@@ -71,10 +73,18 @@ export class ServerConnection {
     }
     const data = Buffer.concat([this.prologue, chunk])
     this.prologue = data
-    if (data.length < CONNECTION_HEADER.length) return
+    let start = 0
+    if (data.subarray(0, ROUTE_MARK.length).equals(ROUTE_MARK)) {
+      const routeStart = ROUTE_MARK.length + FRAME_HEADER_SIZE
+      if (data.length < routeStart) return
+      start = routeStart + data.readUIntBE(ROUTE_MARK.length, FRAME_HEADER_SIZE)
+      this.route = Buffer.from(data.subarray(routeStart, start))
+    }
+    const end = start + CONNECTION_HEADER.length
+    if (data.length < end) return
     this.prologue = undefined
-    this.handshake = new ServerHandshake(this.identity, data.subarray(0, CONNECTION_HEADER.length))
-    this.frames.push(data.subarray(CONNECTION_HEADER.length))
+    this.handshake = new ServerHandshake(this.identity, data.subarray(start, end))
+    this.frames.push(data.subarray(end))
   }
 
   private receive(frame: Buffer): void {

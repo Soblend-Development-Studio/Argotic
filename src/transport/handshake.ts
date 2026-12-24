@@ -21,6 +21,9 @@ import { NoiseHandshake, type FrameCipher } from './noise.ts'
 /** Sent once, before the first frame. */
 export const CONNECTION_HEADER = Buffer.from([0x57, 0x41, 6, DICTIONARY_VERSION])
 
+/** Sent before the header by those who know their route. */
+export const ROUTE_MARK = Buffer.from([0x45, 0x44, 0, 1])
+
 /** Public key that signs the certificates of the chat servers. */
 export const WHATSAPP_ROOT_KEY = Buffer.from(
   '142375574d0a587166aae71ebe516437c4a28b73e3695c6ce1f7f9545da8ee6b',

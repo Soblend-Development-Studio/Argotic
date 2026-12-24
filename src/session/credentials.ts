@@ -46,6 +46,8 @@ export interface Credentials {
   account: Account | undefined
   /** Key of the server in the last connection. */
   serverKey?: Buffer
+  /** The way to the data center of this account, in the words of the server. */
+  route?: Buffer
 }
 
 interface StoredCredentials {
@@ -60,6 +62,7 @@ interface StoredCredentials {
   nextPreKeyId: number
   account?: Omit<Account, 'deviceIdentity'> & { deviceIdentity: string }
   serverKey?: string
+  route?: string
 }
 
 export function createCredentials(): Credentials {
@@ -81,7 +84,7 @@ export function createSignedPreKey(identityKey: SigningKeyPair, id: number): Sig
 
 export function serializeCredentials(credentials: Credentials): Buffer {
   const { noiseKey, identity, signedPreKey, advSecret, nextPreKeyId } = credentials
-  const { account, serverKey } = credentials
+  const { account, serverKey, route } = credentials
   const { seed, privateKey } = identity.key
   const stored: StoredCredentials = {
     version: FORMAT_VERSION,
@@ -101,7 +104,8 @@ export function serializeCredentials(credentials: Credentials): Buffer {
       ...account,
       deviceIdentity: account.deviceIdentity.toString('base64')
     },
-    serverKey: serverKey?.toString('base64')
+    serverKey: serverKey?.toString('base64'),
+    route: route?.toString('base64')
   }
   return Buffer.from(JSON.stringify(stored))
 }
@@ -111,7 +115,7 @@ export function restoreCredentials(bytes: Buffer): Credentials {
   if (stored.version !== FORMAT_VERSION) {
     throw new ArgoticError('STORE_FAILED', 'The stored credentials have an unknown format')
   }
-  const { signedPreKey, account, identitySeed, identityKey, serverKey } = stored
+  const { signedPreKey, account, identitySeed, identityKey, serverKey, route } = stored
   const decode = (text: string) => Buffer.from(text, 'base64')
   return {
     noiseKey: restoreDhKeyPair(decode(stored.noiseKey)),
@@ -129,6 +133,7 @@ export function restoreCredentials(bytes: Buffer): Credentials {
     advSecret: decode(stored.advSecret),
     nextPreKeyId: stored.nextPreKeyId,
     account: account && { ...account, deviceIdentity: decode(account.deviceIdentity) },
-    serverKey: serverKey === undefined ? undefined : decode(serverKey)
+    serverKey: serverKey === undefined ? undefined : decode(serverKey),
+    route: route === undefined ? undefined : decode(route)
   }
 }

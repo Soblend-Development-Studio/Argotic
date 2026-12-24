@@ -14,12 +14,16 @@ const PING_MAX_MS = 30_000
 
 const PING = { xmlns: 'w:p', type: 'get', to: SERVER_JID } as const
 
-export type StreamTarget = Omit<ConnectionOptions, 'clientPayload' | 'signal' | 'staticKey'>
+export type StreamTarget = Omit<
+  ConnectionOptions,
+  'clientPayload' | 'route' | 'signal' | 'staticKey'
+>
 
 export interface StreamHost {
   readonly credentials: Credentials
   readonly device: DeviceDescription
   readonly target: StreamTarget
+  readonly route: Buffer | undefined
   readonly queryTimeoutMs: number
   afterCommit(action: () => void): void
   onQr(code: QrCode): void
@@ -33,6 +37,8 @@ export interface StreamHost {
   /** Somebody received the answer that they were waiting for. */
   onAnswer(): void
   onDirty(type: string): void
+  /** The next connection can go straight to the data center of the account. */
+  onRoute(route: Buffer): void
   /** Everything that arrived while the device was away has been delivered. */
   onCaughtUp(): void
   onDrain(): void
@@ -83,7 +89,7 @@ export class Stream {
       : // WhatsApp hangs up on a device that is not linked yet if it uses the key of the server.
         { clientPayload: registrationPayload(credentials, device) }
     stream.connection = await Connection.open(
-      { ...target, ...introduction, signal, staticKey: noiseKey },
+      { ...target, ...introduction, route: host.route, signal, staticKey: noiseKey },
       {
         onNode: stanza => stream.receive(stanza),
         onDrain: () => host.onDrain(),
@@ -188,6 +194,8 @@ export class Stream {
 
   private receiveBulletin(stanza: BinaryNode): void {
     const dirty = findChild(stanza, 'dirty')
+    const route = findChild(findChild(stanza, 'edge_routing'), 'routing_info')?.content
+    if (route instanceof Uint8Array && route.length > 0) this.host.onRoute(Buffer.from(route))
     if (findChild(stanza, 'offline_preview')) this.catchUp.start()
     if (findChild(stanza, 'offline')) {
       this.catchUp.stop()

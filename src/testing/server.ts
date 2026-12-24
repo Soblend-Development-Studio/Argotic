@@ -55,6 +55,8 @@ interface Newcomer {
 
 /** A WhatsApp server that lives in this process, to test bots without a real account. */
 export class MockServer {
+  /** What clients have to repeat when they come back. */
+  private readonly edgeRoute = randomBytes(6)
   private readonly identity: ServerIdentity = createServerIdentity()
   private readonly http: HttpServer = createServer()
   private readonly phones = new Map<string, MockPhone>()
@@ -369,6 +371,9 @@ export class MockServer {
         lid: device.lid,
         location: 'frc'
       })
+    )
+    connection.send(
+      node('ib', {}, [node('edge_routing', {}, [node('routing_info', {}, this.edgeRoute)])])
     )
   }
 

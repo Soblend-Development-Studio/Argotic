@@ -7,6 +7,7 @@ import { FRAME_HEADER_SIZE, FrameReader, writeFrameLength } from './frames.ts'
 import {
   CONNECTION_HEADER,
   ClientHandshake,
+  ROUTE_MARK,
   WHATSAPP_ROOT_KEY,
   type Ciphers,
   type ClientKeys
@@ -22,6 +23,8 @@ export interface ConnectionOptions extends DialOptions, Omit<ClientKeys, 'rootKe
   timeoutMs: number
   /** Only simulated servers need another one. */
   rootKey?: Uint8Array
+  /** What the server said last time to reach the data center of the account directly. */
+  route?: Buffer
   /** Gives up on connecting. It has no effect on an open connection. */
   signal?: AbortSignal
 }
@@ -116,9 +119,11 @@ export class Connection {
   }
 
   private async establish(options: ConnectionOptions, signal: AbortSignal): Promise<void> {
-    const { url, proxy, ca, rootKey = WHATSAPP_ROOT_KEY } = options
+    const { url, proxy, ca, route, rootKey = WHATSAPP_ROOT_KEY } = options
+    const address = new URL(url)
+    if (route) address.searchParams.set('ED', route.toString('base64url'))
     this.socket = await WebSocketClient.connect(
-      new URL(url),
+      address,
       { origin: WHATSAPP_ORIGIN, proxy, ca },
       {
         onData: chunk => this.frames.push(chunk),
@@ -136,7 +141,7 @@ export class Connection {
     signal.addEventListener('abort', abort, { once: true })
     try {
       const handshake = new ClientHandshake({ ...options, rootKey })
-      this.sendPlain(handshake.hello(), CONNECTION_HEADER)
+      this.sendPlain(handshake.hello(), openingFor(route))
       const ended = Promise.withResolvers<void>()
       this.greeting = { handshake, ended }
       await ended.promise
@@ -188,4 +193,13 @@ export class Connection {
     )
     this.greeting = undefined
   }
+}
+
+/** The route goes before everything else, and is not part of the handshake. */
+function openingFor(route: Buffer | undefined): Buffer {
+  if (!route) return CONNECTION_HEADER
+  const prefix = Buffer.alloc(ROUTE_MARK.length + FRAME_HEADER_SIZE)
+  prefix.set(ROUTE_MARK)
+  writeFrameLength(prefix, ROUTE_MARK.length, route.length)
+  return Buffer.concat([prefix, route, CONNECTION_HEADER])
 }

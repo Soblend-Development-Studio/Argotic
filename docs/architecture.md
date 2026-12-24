@@ -142,6 +142,16 @@ El handshake se escribe sobre `net` o `tls`. La lectura usa `onread` con un buff
 
 `TurnWriter` junta lo que se escribe en una vuelta del bucle de eventos, como el recibo de un mensaje y su respuesta, en una sola llamada al sistema. En Windows cada llamada cuesta más que cifrar un mensaje.
 
+### Ruta hacia el centro de datos de la cuenta
+
+Al entrar, WhatsApp manda en `edge_routing` unos bytes que dicen dónde vive la cuenta. La sesión los guarda y los repite al principio de la siguiente conexión, que así no da un rodeo en cada mensaje. La primera conexión de una cuenta va siempre sin ruta. Si una conexión con ruta falla, el siguiente intento va sin ella y el otro la vuelve a probar.
+
+Medido el 24-12-2026 con una cuenta real, alternando seis conexiones de cada clase: la mejor ida y vuelta de cada una fue de 247 ms de media sin ruta y de 200 ms con ella. Un viaje TCP a `web.whatsapp.com` tardaba unos 92 ms.
+
+### Viajes del primer mensaje
+
+El primer texto a una persona necesita dos: la lista de sus dispositivos y el envío. Las claves de los demás dispositivos de la cuenta se piden al conectar, y su lista va en la misma consulta que la de la persona. Si esa persona tiene más dispositivos que el que ha escrito, pedir sus claves añade otro viaje.
+
 ### Noise IK al reconectar
 
 La primera conexión usa el patrón XX. Una vez vinculada, la sesión recuerda la clave estática del servidor y las siguientes usan IK, que ahorra una ida y vuelta. Si el servidor ha cambiado de clave responde con XXfallback y el handshake continúa desde ahí. Tras cualquier intento fallido se vuelve a XX.
