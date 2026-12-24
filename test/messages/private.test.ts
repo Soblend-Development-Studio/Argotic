@@ -46,3 +46,18 @@ test('sends and receives texts in a private chat', async context => {
   await until(() => bot.phone.devices.get(1)!.unacknowledged.size === 0)
   assert.deepEqual(bot.errors, [])
 })
+
+test('the first answer to somebody only has to ask for their devices', async context => {
+  const server = await startServer(context)
+  const ana = server.phone('5215550002', { name: 'Ana' })
+  const bot = await startBot(context, server, server.phone('5215550001'))
+  const own = bot.phone.lid
+  await until(() => bot.session.keyRing.sessions.get(own) !== undefined)
+  await ana.send(bot.phone, 'hola')
+  const received = await bot.event('message')
+  const { mock: queries } = context.mock.method(bot.session, 'query')
+  await received.reply('qué tal')
+  const asked = queries.calls.map(({ arguments: [query] }) => query.xmlns)
+  // Nobody waits for the answer of the last one, which leaves with the message.
+  assert.deepEqual(asked, ['usync', 'privacy'])
+})

@@ -132,6 +132,18 @@ export class Outbox {
     this.tokens = parts.tokens
   }
 
+  /**
+   * Every message carries a copy for the other devices of this account. Getting their keys now saves
+   * a round trip to the first person who gets an answer.
+   */
+  async prepare(): Promise<void> {
+    const { account, devices } = this.link
+    const own = toUserJid(account.lid ?? account.jid)
+    await devices.load([own])
+    const others = devices.of(own).filter(device => !this.isThisDevice(device))
+    await this.openSessions(this.targetsFor(others))
+  }
+
   /** Resolves when the server has the message. */
   async send(message: OutgoingMessage): Promise<Delivery> {
     const { chat } = message

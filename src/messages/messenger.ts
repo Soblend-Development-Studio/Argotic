@@ -368,8 +368,9 @@ export class Messenger implements MessageActions {
     const { addresses, devices } = this.link
     await addresses.load([chat, this.ownName, ...people.map(toJid)])
     if (isGroup(chat)) await this.host.roster.of(chat)
-    // The first time, this is also how the private identifier of a person becomes known.
-    else if (isPhone(chat)) await devices.load([chat])
+    // The first time, this is also how the private identifier of a person becomes known. Sending
+    // needs our devices too, and asking for everything at once saves a round trip.
+    else if (isPhone(chat)) await devices.load([chat, toUserJid(this.link.account.jid)])
   }
 
   private learnTimer(event: MessagingEvents[keyof MessagingEvents][0]): void {

@@ -116,7 +116,8 @@ export class Features {
   /** Has to be called on each connection. */
   greet(): void {
     this.presence.announce()
-    for (const work of [this.state.resume(), this.history.resume()]) {
+    const { history, messenger, state } = this
+    for (const work of [state.resume(), history.resume(), messenger.outbox.prepare()]) {
       work.catch((cause: unknown) => this.host.onError(cause))
     }
   }
