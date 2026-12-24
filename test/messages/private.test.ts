@@ -58,6 +58,9 @@ test('the first answer to somebody only has to ask for their devices', async con
   const { mock: queries } = context.mock.method(bot.session, 'query')
   await received.reply('qué tal')
   const asked = queries.calls.map(({ arguments: [query] }) => query.xmlns)
-  // Nobody waits for the answer of the last one, which leaves with the message.
-  assert.deepEqual(asked, ['usync', 'privacy'])
+  // Others can happen meanwhile, like the ones of the history, but the message does not wait for them.
+  assert.deepEqual(
+    asked.filter(xmlns => xmlns === 'usync' || xmlns === 'encrypt'),
+    ['usync']
+  )
 })
