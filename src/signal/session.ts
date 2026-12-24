@@ -303,7 +303,9 @@ function decryptWith(
     try {
       const { publicKey, privateKey } = state.sending
       const handle =
-        ratchetHandle ?? recentRatchets.get(nameOf(publicKey)) ?? importPrivateKey(privateKey)
+        ratchetHandle ??
+        recentRatchets.get(nameOf(publicKey)) ??
+        importPrivateKey(privateKey, publicKey)
       ratchet = ratchetKeys(state.rootKey, agree(handle, importPublicKey(message.ratchetKey)))
     } catch {
       return 'malformed'

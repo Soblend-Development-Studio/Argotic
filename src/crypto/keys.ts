@@ -19,7 +19,9 @@ import { randomBytes, sha512 } from './primitives.ts'
 
 const KEY_SIZE = 32
 const SIGNATURE_SIZE = 64
-const SEED_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex')
+/** What goes before the 32 bytes of a private key in PKCS #8. */
+const X25519_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex')
+const ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex')
 const SPARE_PAIRS = 8
 
 /** X25519 key pair for key agreement. */
@@ -43,10 +45,10 @@ interface OkpJwk {
 
 // Of the formats Node.js accepts, JWK is the fastest to import and the only one to export raw keys.
 
-export function importPrivateKey(privateKey: Uint8Array): KeyObject {
+export function importPrivateKey(privateKey: Uint8Array, publicKey: Uint8Array): KeyObject {
   const d = Buffer.from(privateKey).toString('base64url')
-  // Node.js derives the public key from "d" but insists on "x" being present.
-  return createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d, x: d }, format: 'jwk' })
+  const x = Buffer.from(publicKey).toString('base64url')
+  return createPrivateKey({ key: { kty: 'OKP', crv: 'X25519', d, x }, format: 'jwk' })
 }
 
 export function importPublicKey(publicKey: Uint8Array): KeyObject {
@@ -87,7 +89,8 @@ function generateSpares(): void {
 }
 
 export function restoreDhKeyPair(privateKey: Uint8Array): DhKeyPair {
-  const handle = importPrivateKey(privateKey)
+  // A JWK needs the public key too, and since Node.js 24 it has to be the right one.
+  const handle = importPkcs8(X25519_PREFIX, privateKey)
   return { publicKey: rawPublicKey(handle), privateKey: Buffer.from(privateKey), handle }
 }
 
@@ -110,11 +113,7 @@ export function generateSigningKeyPair(): SigningKeyPair {
 
 /** Returns undefined when the Edwards public key of the seed has the wrong sign. */
 export function restoreSigningKeyPair(seed: Uint8Array): SigningKeyPair | undefined {
-  const signingHandle = createPrivateKey({
-    key: Buffer.concat([SEED_PREFIX, seed]),
-    format: 'der',
-    type: 'pkcs8'
-  })
+  const signingHandle = importPkcs8(ED25519_PREFIX, seed)
   if (rawPublicKey(signingHandle)[KEY_SIZE - 1] & 0x80) return undefined
   const scalar = clamp(sha512(seed).subarray(0, KEY_SIZE))
   return { ...restoreDhKeyPair(scalar), seed: Buffer.from(seed), signingHandle }
@@ -199,6 +198,11 @@ function clamp(scalar: Buffer): Buffer {
 
 function reduceHash(...parts: Uint8Array[]): bigint {
   return modulo(littleEndianToBigInt(sha512(Buffer.concat(parts))), GROUP_ORDER)
+}
+
+function importPkcs8(prefix: Buffer, privateKey: Uint8Array): KeyObject {
+  const key = Buffer.concat([prefix, privateKey])
+  return createPrivateKey({ key, format: 'der', type: 'pkcs8' })
 }
 
 function rawPublicKey(handle: KeyObject): Buffer {
