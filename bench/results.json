@@ -1,0 +1,373 @@
+{
+  "environment": {
+    "date": "2026-12-23",
+    "node": "22.23.2",
+    "v8": "12.4.254.21-node.56",
+    "openssl": "3.5.7",
+    "system": "Windows 11 Pro (x64)",
+    "processor": "AMD Ryzen 5 7520U with Radeon Graphics",
+    "threads": 8,
+    "memoryGb": 15,
+    "libraries": {
+      "argotic": "0.1.0",
+      "baileys": "7.3.0"
+    }
+  },
+  "rounds": 5,
+  "cases": {
+    "codec": {
+      "argotic": {
+        "decodeText": {
+          "count": 100000,
+          "mean": 2.236,
+          "p50": 2,
+          "p95": 2.8,
+          "p99": 3.8,
+          "max": 693.8
+        },
+        "encodeText": {
+          "count": 100000,
+          "mean": 3.5185,
+          "p50": 3.2,
+          "p95": 4.7,
+          "p99": 5.9,
+          "max": 580.3
+        },
+        "encodeReceipt": {
+          "count": 100000,
+          "mean": 0.99998,
+          "p50": 0.9,
+          "p95": 1.3,
+          "p99": 1.8,
+          "max": 411
+        },
+        "decodeMessage": {
+          "count": 100000,
+          "mean": 1.0222,
+          "p50": 0.9,
+          "p95": 1.4,
+          "p99": 1.8,
+          "max": 421.2
+        },
+        "encodeMessage": {
+          "count": 100000,
+          "mean": 1.1345,
+          "p50": 0.8,
+          "p95": 2.2,
+          "p99": 3.4,
+          "max": 530.8
+        },
+        "decodeGroup": {
+          "count": 10000,
+          "mean": 214.76,
+          "p50": 199.8,
+          "p95": 302.2,
+          "p99": 495.8,
+          "max": 1372.9
+        }
+      },
+      "baileys": {
+        "decodeText": {
+          "count": 100000,
+          "mean": 4.767,
+          "p50": 3.9,
+          "p95": 7.9,
+          "p99": 14.5,
+          "max": 611.5
+        },
+        "encodeText": {
+          "count": 100000,
+          "mean": 27.749,
+          "p50": 23.3,
+          "p95": 40,
+          "p99": 73.7,
+          "max": 12616
+        },
+        "encodeReceipt": {
+          "count": 100000,
+          "mean": 4.0129,
+          "p50": 3.5,
+          "p95": 5.1,
+          "p99": 9,
+          "max": 2153
+        },
+        "decodeMessage": {
+          "count": 100000,
+          "mean": 0.89144,
+          "p50": 0.8,
+          "p95": 1.1,
+          "p99": 1.4,
+          "max": 518.2
+        },
+        "encodeMessage": {
+          "count": 100000,
+          "mean": 1.1797,
+          "p50": 1,
+          "p95": 1.7,
+          "p99": 2.6,
+          "max": 520
+        },
+        "decodeGroup": {
+          "count": 10000,
+          "mean": 442.41,
+          "p50": 386.6,
+          "p95": 774.2,
+          "p99": 1164.7,
+          "max": 29926
+        }
+      }
+    },
+    "signal": {
+      "argotic": {
+        "encrypt": {
+          "count": 20000,
+          "mean": 65.858,
+          "p50": 46.5,
+          "p95": 125.2,
+          "p99": 299.4,
+          "max": 8167.2
+        },
+        "decrypt": {
+          "count": 20000,
+          "mean": 56.061,
+          "p50": 42.1,
+          "p95": 92.4,
+          "p99": 210.1,
+          "max": 7556.5
+        },
+        "answer": {
+          "count": 20000,
+          "mean": 310.94,
+          "p50": 265.6,
+          "p95": 493.4,
+          "p99": 807,
+          "max": 8050.5
+        },
+        "encryptGroup": {
+          "count": 20000,
+          "mean": 82.879,
+          "p50": 70.4,
+          "p95": 126.7,
+          "p99": 200.9,
+          "max": 7213
+        },
+        "decryptGroup": {
+          "count": 20000,
+          "mean": 173.96,
+          "p50": 148.9,
+          "p95": 263.9,
+          "p99": 440.1,
+          "max": 40077
+        }
+      },
+      "baileys": {
+        "encrypt": {
+          "count": 20000,
+          "mean": 241.41,
+          "p50": 187.8,
+          "p95": 482.3,
+          "p99": 853.3,
+          "max": 38956
+        },
+        "decrypt": {
+          "count": 20000,
+          "mean": 230.4,
+          "p50": 174.8,
+          "p95": 507.8,
+          "p99": 733.3,
+          "max": 15553
+        },
+        "answer": {
+          "count": 20000,
+          "mean": 907.37,
+          "p50": 807.5,
+          "p95": 1482.8,
+          "p99": 2786.4,
+          "max": 16338
+        },
+        "encryptGroup": {
+          "count": 20000,
+          "mean": 460.35,
+          "p50": 243.6,
+          "p95": 1436.3,
+          "p99": 3454.8,
+          "max": 26085
+        },
+        "decryptGroup": {
+          "count": 20000,
+          "mean": 274.82,
+          "p50": 240.7,
+          "p95": 453.8,
+          "p99": 700.9,
+          "max": 8564
+        }
+      }
+    },
+    "conversation-memory": {
+      "argotic": {
+        "inbound": {
+          "count": 10000,
+          "mean": 0.55472,
+          "p50": 0.4938,
+          "p95": 0.873,
+          "p99": 1.0954,
+          "max": 8.5376
+        },
+        "outbound": {
+          "count": 10000,
+          "mean": 0.79632,
+          "p50": 0.6638,
+          "p95": 1.4247,
+          "p99": 1.7663,
+          "max": 5.1387
+        }
+      },
+      "baileys": {
+        "inbound": {
+          "count": 10000,
+          "mean": 1.8859,
+          "p50": 1.773,
+          "p95": 2.6842,
+          "p99": 3.5005,
+          "max": 13.464
+        },
+        "outbound": {
+          "count": 10000,
+          "mean": 1.8641,
+          "p50": 1.6982,
+          "p95": 2.8687,
+          "p99": 4.0593,
+          "max": 34.348
+        }
+      }
+    },
+    "conversation-sqlite": {
+      "argotic": {
+        "inbound": {
+          "count": 10000,
+          "mean": 0.49839,
+          "p50": 0.4542,
+          "p95": 0.7822,
+          "p99": 1.0595,
+          "max": 8.2551
+        },
+        "outbound": {
+          "count": 10000,
+          "mean": 1.0403,
+          "p50": 0.8786,
+          "p95": 1.6926,
+          "p99": 3.2469,
+          "max": 19.074
+        }
+      },
+      "baileys": {
+        "inbound": {
+          "count": 10000,
+          "mean": 2.2482,
+          "p50": 2.0636,
+          "p95": 3.2451,
+          "p99": 4.5626,
+          "max": 24.8
+        },
+        "outbound": {
+          "count": 10000,
+          "mean": 2.8311,
+          "p50": 2.5359,
+          "p95": 4.4456,
+          "p99": 6.5537,
+          "max": 25.239
+        }
+      }
+    },
+    "flood-memory": {
+      "argotic": {
+        "inboundRate": 4926.7,
+        "inboundBusy": 0.12413,
+        "inboundCpu": 0.1641,
+        "outboundRate": 4491.7,
+        "outboundBusy": 0.19353,
+        "outboundCpu": 0.25
+      },
+      "baileys": {
+        "inboundRate": 1078.9,
+        "inboundBusy": 0.84544,
+        "inboundCpu": 0.9828,
+        "outboundRate": 309.87,
+        "outboundBusy": 3.2272,
+        "outboundCpu": 3.4156
+      }
+    },
+    "flood-sqlite": {
+      "argotic": {
+        "inboundRate": 4970.5,
+        "inboundBusy": 0.12085,
+        "inboundCpu": 0.1656,
+        "outboundRate": 3513.4,
+        "outboundBusy": 0.25567,
+        "outboundCpu": 0.2844
+      },
+      "baileys": {
+        "inboundRate": 649.85,
+        "inboundBusy": 1.4489,
+        "inboundCpu": 1.6078,
+        "outboundRate": 197.53,
+        "outboundBusy": 5.0624,
+        "outboundCpu": 5.2625
+      }
+    },
+    "memory-sqlite": {
+      "argotic": {
+        "libraryHeap": 6268100,
+        "libraryRss": 11411000,
+        "sessionHeap": 76405,
+        "sessionRss": 252220,
+        "totalRss": 140350000
+      },
+      "baileys": {
+        "libraryHeap": 26530000,
+        "libraryRss": 40526000,
+        "sessionHeap": 2207700,
+        "sessionRss": 3540400,
+        "totalRss": 509240000
+      }
+    },
+    "startup-sqlite": {
+      "argotic": {
+        "load": {
+          "count": 50,
+          "mean": 209.19,
+          "p50": 198.52,
+          "p95": 257.77,
+          "p99": 323.64,
+          "max": 323.64
+        },
+        "connect": {
+          "count": 50,
+          "mean": 28.266,
+          "p50": 27.316,
+          "p95": 36.394,
+          "p99": 46.031,
+          "max": 46.031
+        }
+      },
+      "baileys": {
+        "load": {
+          "count": 50,
+          "mean": 586.75,
+          "p50": 531.55,
+          "p95": 750.61,
+          "p99": 806.94,
+          "max": 806.94
+        },
+        "connect": {
+          "count": 50,
+          "mean": 180.54,
+          "p50": 171.28,
+          "p95": 225.39,
+          "p99": 290.88,
+          "max": 290.88
+        }
+      }
+    }
+  }
+}

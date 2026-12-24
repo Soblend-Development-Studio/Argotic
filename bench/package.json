@@ -1,0 +1,11 @@
+{
+  "name": "argotic-bench",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Compares Argotic with Baileys on this machine",
+  "type": "module",
+  "dependencies": {
+    "baileys": "7.3.0",
+    "better-sqlite3": "^12.11.1"
+  }
+}
