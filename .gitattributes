@@ -1,0 +1,5 @@
+* text=auto eol=lf
+
+src/proto/schema.ts linguist-generated
+src/proto/types.ts linguist-generated
+src/binary/tokens.ts linguist-generated

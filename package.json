@@ -1,0 +1,110 @@
+{
+  "name": "argotic",
+  "version": "0.1.0",
+  "description": "WhatsApp Web multi-device client for Node.js with its own protocol engine and no runtime dependencies",
+  "keywords": [
+    "whatsapp",
+    "whatsapp-web",
+    "multi-device",
+    "bot",
+    "automation",
+    "signal-protocol"
+  ],
+  "homepage": "https://github.com/Soblend-Development-Studio/Argotic#readme",
+  "bugs": {
+    "url": "https://github.com/Soblend-Development-Studio/Argotic/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Soblend-Development-Studio/Argotic.git"
+  },
+  "author": "Developed By Soblend Development Studio",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "sideEffects": false,
+  "workspaces": [
+    "bench"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./store/sqlite": {
+      "types": "./dist/store/sqlite.d.ts",
+      "default": "./dist/store/sqlite.js"
+    },
+    "./store/postgres": {
+      "types": "./dist/store/postgres.d.ts",
+      "default": "./dist/store/postgres.js"
+    },
+    "./store/redis": {
+      "types": "./dist/store/redis.d.ts",
+      "default": "./dist/store/redis.js"
+    },
+    "./migrate/baileys": {
+      "types": "./dist/migrate/baileys.d.ts",
+      "default": "./dist/migrate/baileys.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.es.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "scripts": {
+    "build": "node scripts/clean.mjs dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src test bench examples scripts *.js && prettier --check src test bench examples scripts \"*.{js,json}\"",
+    "format": "prettier --write src test bench examples scripts \"*.{js,json}\"",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:account": "node test/real/account.ts",
+    "check": "npm run typecheck && npm run lint && npm test",
+    "generate": "node scripts/generate-proto.ts && node scripts/generate-tokens.ts",
+    "bench": "npm run build && node bench/run.ts",
+    "bench:network": "npm run build && node bench/network.ts",
+    "bench:publish": "node bench/publish.ts",
+    "prepack": "npm run check && npm run build"
+  },
+  "peerDependencies": {
+    "better-sqlite3": ">=11",
+    "ioredis": ">=5",
+    "pg": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "better-sqlite3": {
+      "optional": true
+    },
+    "ioredis": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.4",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "baileys": "7.3.0",
+    "better-sqlite3": "^12.11.1",
+    "eslint": "^10.17.0",
+    "ioredis": "^6.2.0",
+    "pg": "^8.23.1",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}

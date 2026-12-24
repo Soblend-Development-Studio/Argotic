@@ -1,0 +1,10 @@
+dist
+node_modules
+bench/results.json
+src/proto/schema.ts
+src/proto/types.ts
+src/binary/tokens.ts
+proto
+/assets
+package-lock.json
+*.md
