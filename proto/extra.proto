@@ -1,0 +1,15 @@
+syntax = "proto3";
+package proto;
+
+// Definitions missing from WAProto.proto.
+
+message LIDMigrationMapping {
+    optional uint64 pn = 1;
+    optional uint64 assignedLid = 2;
+    optional uint64 latestLid = 3;
+}
+
+message LIDMigrationMappingSyncPayload {
+    repeated LIDMigrationMapping pnToLidMappings = 1;
+    optional uint64 chatDbMigrationTimestamp = 2;
+}
