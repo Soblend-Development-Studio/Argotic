@@ -6,6 +6,8 @@
 
 <p align="center">Developed By Soblend Development Studio · <a href="README.es.md">Español</a></p>
 
+<p align="center"><a href="https://www.npmjs.com/package/argotic"><img src="https://img.shields.io/npm/v/argotic?color=F2401B" alt="npm"></a></p>
+
 Argotic connects Node.js to WhatsApp as a linked device, to write bots and automations. It has its own implementation of the WhatsApp Web protocol, written in TypeScript, and no runtime dependencies.
 
 > **State of the project.** This is version 0.1. Everything described here is tested against a simulated server, which Baileys can also connect to. Most of it has also been tried on WhatsApp, with one account: linking with a QR, messages, files, groups, communities, statuses, history, calls and reconnection. [Limitations](#limitations) says what has not.
