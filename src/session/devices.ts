@@ -46,7 +46,9 @@ export class DeviceDirectory {
     const stored = this.records.load(users.map(user => this.keyOf(user)))
     if (stored) return stored.then(() => this.load(users))
     const unknown = users.filter(user => !this.isKnown(user))
-    return unknown.length === 0 ? undefined : this.fetch(unknown)
+    if (unknown.length === 0) return undefined
+    // A notice may make us forget one of the others while the answer comes.
+    return this.fetch(unknown).then(() => this.load(users))
   }
 
   /** Addresses of the devices of a user, with the server that `user` has. Must be loaded. */
