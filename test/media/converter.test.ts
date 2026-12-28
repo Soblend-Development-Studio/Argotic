@@ -133,9 +133,16 @@ test('the client converts what it sends', async context => {
   const image = await photo(300, 300).png().toBuffer()
   await client.send(ana.number, { sticker: image, pack: 'Panadería', author: 'Lupe' })
   const { content, file } = await receive(ana)
-  assert.equal(content.type, 'sticker')
+  assert.ok(content.type === 'sticker')
   assert.equal(probeFile(file).details.width, 512)
   assert.match(file.toString('latin1'), /"sticker-pack-publisher":"Lupe"/)
+
+  // What is already in the servers can have another author too, or be a sticker without being one.
+  await client.send(ana.number, { sticker: content.file, author: 'Beto' })
+  assert.match((await receive(ana)).file.toString('latin1'), /"sticker-pack-publisher":"Beto"/)
+  const uploaded = await client.media.upload('image', image)
+  await client.send(ana.number, { sticker: uploaded })
+  assert.equal(probeFile((await receive(ana)).file).details.width, 512)
 
   async function* pieces() {
     yield image.subarray(0, 100)

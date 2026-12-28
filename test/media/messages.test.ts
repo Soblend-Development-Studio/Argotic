@@ -161,6 +161,9 @@ test('uploads a file only once to send it many times', async context => {
     assert.deepEqual(await message.download(), picture)
   }
   assert.deepEqual(paths, [file.directPath, file.directPath])
+
+  await bot.messenger.send(ana.jid, { image: file, mimeType: 'image/apng' })
+  assert.equal(contentOf(await ana.next('message'), 'image').file.mimeType, 'image/apng')
 })
 
 test('has the permission to upload files since it connects', async context => {

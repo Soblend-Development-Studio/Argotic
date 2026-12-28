@@ -15,7 +15,7 @@ import {
 import { HttpClient } from '../transport/http.ts'
 import { mimeTypeOf } from './mime.ts'
 import { pack, type Parcel } from './parcel.ts'
-import { collect, peek, save, toStream } from './pieces.ts'
+import { collect, peek, save, toStream, type Glimpse } from './pieces.ts'
 import { MediaServers } from './servers.ts'
 import { isMediaFile, openSource, type MediaSource, type Source } from './source.ts'
 
@@ -113,12 +113,18 @@ export class Media {
 
   /** @internal A file that is going to be sent, in memory. */
   load(source: MediaSource): Promise<Buffer> {
-    return collect(this.open(source, this.signalWith({})).read())
+    return collect(this.open(source, this.signal).read())
   }
 
   /** @internal The same, if it is not larger than the limit. */
-  peek(source: MediaSource, limit: number): ReturnType<typeof peek> {
-    return peek(this.open(source, this.signalWith({})).read(), limit)
+  async peek(source: MediaSource, limit: number): Promise<Glimpse & Pick<Source, 'name'>> {
+    const opened = this.open(source, this.signal)
+    return { name: opened.name, ...(await peek(opened.read(), limit)) }
+  }
+
+  /** @internal Interrupted when the client is closed. */
+  get signal(): AbortSignal {
+    return this.closing.signal
   }
 
   /** Interrupts what is being uploaded and downloaded. */
@@ -136,7 +142,7 @@ export class Media {
   }
 
   private signalWith({ signal }: TransferOptions): AbortSignal {
-    return signal ? AbortSignal.any([signal, this.closing.signal]) : this.closing.signal
+    return signal ? AbortSignal.any([signal, this.signal]) : this.signal
   }
 }
 

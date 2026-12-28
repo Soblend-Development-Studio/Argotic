@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { basename } from 'node:path'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { ArgoticError, MediaError } from '../errors.ts'
+import type { ConvertibleFile } from './converter.ts'
 import type { MediaFile } from './file.ts'
 import { bodyOf, type HttpClient } from '../transport/http.ts'
 import { PIECE_SIZE } from './pieces.ts'
@@ -22,6 +23,11 @@ export interface Source {
 
 export function isMediaFile(source: MediaSource): source is MediaFile {
   return typeof source === 'object' && 'directPath' in source
+}
+
+/** What is in this computer, and can be read as many times as needed. */
+export function isLocal(source: MediaSource): source is ConvertibleFile {
+  return source instanceof Uint8Array || (typeof source === 'object' && 'path' in source)
 }
 
 export function openSource(

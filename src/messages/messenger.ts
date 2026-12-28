@@ -26,9 +26,7 @@ import {
 import type { Records } from '../store/records.ts'
 import type { WireNames } from './addressing.ts'
 import { Announcer, readStoredMessage, type AnnouncerHost, type Arrival } from './announcer.ts'
-import { attachmentIn, readyFile, type Attachment, type SentFile } from './attachments.ts'
 import { compose, composeAlbum } from './compose.ts'
-import { convertFiles } from './conversion.ts'
 import type { Dispatcher } from './dispatcher.ts'
 import type { EventAnswer, MessagingEvents } from './events.ts'
 import { Inbox } from './inbox.ts'
@@ -44,6 +42,7 @@ import { SentLog } from './sent-log.ts'
 import { inAlbum, withCaption } from './structure.ts'
 import { EventAnswerType, PeerRequest, PinType, ProtocolType } from './traits.ts'
 import { TrustTokens } from './trust-tokens.ts'
+import { Uploads } from './uploads.ts'
 
 const ONE_DAY_S = 24 * 3600
 const MAX_TIMERS = 1024
@@ -76,6 +75,7 @@ export class Messenger implements MessageActions {
   private readonly names: WireNames
   private readonly host: MessengerHost
   private readonly sentLog: SentLog
+  private readonly uploads: Uploads
   /** Seconds that messages last in the private chats where they disappear. */
   private readonly timers: Records<number>
   private readonly keyed = new BoundedMap<Promise<Message>>(MAX_KEYS)
@@ -97,6 +97,7 @@ export class Messenger implements MessageActions {
     this.vault = new SecretVault(link)
     this.reuploads = new Reuploads(link)
     this.sentLog = new SentLog(link.storage)
+    this.uploads = new Uploads(host.media, host.converter)
     const { tokens, vault, sentLog } = this
     const onError = (cause: unknown) => host.onError(cause)
     this.outbox = new Outbox(link, { names, roster, sentLog, tokens, onError })
@@ -137,11 +138,13 @@ export class Messenger implements MessageActions {
     const mentions =
       (typeof content === 'object' && 'mentions' in content && content.mentions) || []
     const author = options.quote?.sender?.jid
-    const { ready, file } = await this.prepareFile(content, isNewsletter(to))
-    await this.loadNames(to, author ? [...mentions, author] : mentions)
+    const [file] = await Promise.all([
+      this.uploads.prepare(content, isNewsletter(to)),
+      this.loadNames(to, author ? [...mentions, author] : mentions)
+    ])
     const { expiresIn = await this.timerOf(to) } = options
     const context = { names: this.names, chat: to, options: { ...options, expiresIn }, file }
-    return this.transmit(to, compose(ready, context), { ...options, handle: file?.handle })
+    return this.transmit(to, compose(content, context), { ...options, handle: file?.handle })
   }
 
   async sendAlbum(
@@ -157,11 +160,13 @@ export class Messenger implements MessageActions {
       throw new ArgoticError('INVALID_ARGUMENT', 'Albums only work with people and groups')
     }
     await this.host.dispatcher.ready()
-    // Everything is uploaded before anything is sent, so that the album arrives whole or not at all.
-    const files = await Promise.all(items.map(item => this.prepareFile(item, false)))
     const people = items.flatMap(({ mentions = [] }) => mentions)
     const author = options.quote?.sender?.jid
-    await this.loadNames(to, author ? [...people, author] : people)
+    // Everything is uploaded before anything is sent, so that the album arrives whole or not at all.
+    const [files] = await Promise.all([
+      Promise.all(items.map(item => this.uploads.prepare(item, false))),
+      this.loadNames(to, author ? [...people, author] : people)
+    ])
     const { expiresIn = await this.timerOf(to), idempotencyKey, id, ...others } = options
     const shared = { names: this.names, chat: to }
     const idOf = (part: string) =>
@@ -175,8 +180,8 @@ export class Messenger implements MessageActions {
       composeAlbum(items, { ...shared, options: { ...options, expiresIn } }),
       { ...others, id: albumId }
     )
-    const sent = files.map(({ ready, file }, index) => {
-      const message = compose(ready, { ...shared, options: { expiresIn }, file })
+    const sent = items.map((item, index) => {
+      const message = compose(item, { ...shared, options: { expiresIn }, file: files[index] })
       return this.transmit(to, inAlbum(message, album), { ...others, id: idOf(String(index)) })
     })
     const [, ...messages] = await Promise.all([announced, ...sent])
@@ -347,23 +352,6 @@ export class Messenger implements MessageActions {
     }
     file.directPath = await this.reuploads.request(await this.keyOf(message), file.key)
     yield* media.read(file, options)
-  }
-
-  /** What has to be sent once its file is in the servers, if it has one. */
-  private async prepareFile(
-    content: OutgoingContent,
-    forChannel: boolean
-  ): Promise<{ ready: OutgoingContent; file: SentFile | undefined }> {
-    const { converter, media } = this.host
-    const ready = await convertFiles(content, { converter, media })
-    const attachment = attachmentIn(ready, forChannel)
-    return { ready, file: attachment && (await this.upload(attachment, forChannel)) }
-  }
-
-  private async upload(attachment: Attachment, forChannel: boolean): Promise<SentFile> {
-    const { kind, source, fileName, mimeType } = attachment
-    const ready = readyFile(attachment, forChannel)
-    return ready ?? this.host.media.upload(kind, source, { fileName, mimeType, forChannel })
   }
 
   private async mark(

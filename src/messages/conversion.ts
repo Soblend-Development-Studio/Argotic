@@ -1,21 +1,13 @@
-import type { Converter, ConvertibleFile } from '../media/converter.ts'
+import type { Converter } from '../media/converter.ts'
 import type { Media } from '../media/media.ts'
 import { probeFile } from '../media/probe/probe.ts'
-import { isMediaFile, type MediaSource } from '../media/source.ts'
+import { isLocal } from '../media/source.ts'
 import { signSticker } from '../media/sticker-file.ts'
-import type {
-  OutgoingAudio,
-  OutgoingContent,
-  OutgoingImage,
-  OutgoingSticker,
-  OutgoingVideo
-} from './outgoing.ts'
+import { isStyled, type Attachment } from './attachments.ts'
 
 const STICKER_SIZE = 512
 const WEBP = 'image/webp'
 const VOICE = 'audio/ogg; codecs=opus'
-/** A larger image is sent without a thumbnail, so as not to have all of it in memory. */
-const MAX_IMAGE_BYTES = 32 * 1024 * 1024
 
 export interface Conversion {
   media: Media
@@ -23,78 +15,53 @@ export interface Conversion {
   converter: Converter | undefined
 }
 
-/** Leaves the files of a message as WhatsApp expects them, if there is something to do it with. */
-export async function convertFiles(
-  content: OutgoingContent,
+/** Leaves a file as WhatsApp expects it, if there is something to do it with. */
+export async function convertFile(
+  attachment: Attachment,
   conversion: Conversion
-): Promise<OutgoingContent> {
-  if (typeof content === 'string') return content
-  if ('sticker' in content) return convertSticker(content, conversion)
-  if ('audio' in content) return convertVoice(content, conversion)
-  if ('image' in content || 'video' in content) return addThumbnail(content, conversion)
-  return content
+): Promise<Attachment> {
+  if (attachment.kind === 'sticker') return convertSticker(attachment, conversion)
+  if (attachment.voice) return convertVoice(attachment, conversion)
+  return attachment
 }
 
 async function convertSticker(
-  content: OutgoingSticker,
+  attachment: Attachment,
   { media, converter }: Conversion
-): Promise<OutgoingSticker> {
-  const { sticker: source, fit, shape, pack, author, emojis } = content
-  const isSigned = pack !== undefined || author !== undefined || emojis !== undefined
-  if (isMediaFile(source) || (!converter && !isSigned)) return content
-  const file = await media.load(source)
+): Promise<Attachment> {
+  const { fit, shape, ...credits } = attachment.style ?? {}
+  const isSigned = isStyled(credits)
+  if (!converter && !isSigned) return attachment
+  const file = await media.load(attachment.source)
   const isReady = !converter || (!fit && !shape && isSticker(file))
   const sticker = isReady ? file : await converter.sticker(file, { fit, shape })
   const canSign = isSigned && probeFile(sticker).mimeType === WEBP
-  return { ...content, sticker: canSign ? signSticker(sticker, { pack, author, emojis }) : sticker }
+  return { ...attachment, source: canSign ? signSticker(sticker, credits) : sticker }
 }
 
 async function convertVoice(
-  content: OutgoingAudio,
+  attachment: Attachment,
   { media, converter }: Conversion
-): Promise<OutgoingAudio> {
-  const { audio: source, voice } = content
-  if (!voice || !converter || isMediaFile(source)) return content
-  const file = await media.load(source)
-  if (probeFile(file).mimeType === VOICE) return { ...content, audio: file }
-  const audio = await converter.voice(file)
-  return audio ? { ...content, audio, mimeType: undefined } : { ...content, audio: file }
+): Promise<Attachment> {
+  if (!converter) return attachment
+  const file = await media.load(attachment.source)
+  const isReady = probeFile(file).mimeType === VOICE
+  const voice = isReady ? undefined : await converter.voice(file)
+  if (!voice) return { ...attachment, source: file }
+  return { ...attachment, source: voice, mimeType: undefined }
 }
 
-async function addThumbnail(
-  content: OutgoingImage | OutgoingVideo,
-  { media, converter }: Conversion
-): Promise<OutgoingImage | OutgoingVideo> {
-  if (!converter || content.thumbnail || content.viewOnce) return content
-  if ('video' in content) {
-    const { video } = content
-    // The rest are read only once, and it is to send them.
-    if (!isReadable(video)) return content
-    return { ...content, thumbnail: await tryThumbnail(converter, video, 'video') }
-  }
-  const { image } = content
-  if (isMediaFile(image)) return content
-  if (isReadable(image)) {
-    return { ...content, thumbnail: await tryThumbnail(converter, image, 'image') }
-  }
-  const { start, whole } = await media.peek(image, MAX_IMAGE_BYTES)
-  if (!start) return { ...content, image: whole }
-  return { ...content, image: start, thumbnail: await tryThumbnail(converter, start, 'image') }
-}
-
-function isReadable(source: MediaSource): source is ConvertibleFile {
-  return source instanceof Uint8Array || 'path' in source
-}
-
-/** The message is worth more than its thumbnail. */
-async function tryThumbnail(
-  converter: Converter,
-  file: ConvertibleFile,
-  kind: 'image' | 'video'
+/** Undefined if the message brings its own, or if there is no way to make it. */
+export async function drawThumbnail(
+  { kind, source, hasThumbnail, viewOnce }: Attachment,
+  converter: Converter | undefined
 ): Promise<Uint8Array | undefined> {
+  const isPicture = kind === 'image' || kind === 'video'
+  if (!converter || !isPicture || hasThumbnail || viewOnce || !isLocal(source)) return undefined
   try {
-    return await converter.thumbnail(file, kind)
+    return await converter.thumbnail(source, kind)
   } catch {
+    // The message is worth more than its thumbnail.
     return undefined
   }
 }

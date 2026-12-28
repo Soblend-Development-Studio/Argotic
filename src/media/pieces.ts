@@ -14,14 +14,15 @@ export async function collect(pieces: Pieces): Promise<Buffer> {
   return Buffer.concat(parts)
 }
 
-/**
- * Reads a file to memory unless it is larger than the limit. In that case `start` is missing, and
- * `whole` still gives everything, with what had already been read.
- */
-export async function peek(
-  pieces: Pieces,
-  limit: number
-): Promise<{ start: Buffer | undefined; whole: AsyncIterable<Uint8Array> }> {
+export interface Glimpse {
+  /** Undefined if the file is larger than the limit. */
+  start: Buffer | undefined
+  /** Gives everything, with what had already been read. */
+  whole: AsyncIterable<Uint8Array>
+}
+
+/** Reads a file to memory unless it is larger than the limit. */
+export async function peek(pieces: Pieces, limit: number): Promise<Glimpse> {
   const iterator = pieces[Symbol.asyncIterator]()
   const parts: Uint8Array[] = []
   let size = 0
