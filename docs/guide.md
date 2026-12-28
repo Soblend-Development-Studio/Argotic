@@ -80,6 +80,7 @@ client.on('connection', state => {
 | `device` | `{ name: 'Argotic', browser: 'chrome' }` | How the phone shows this client in its list of linked devices. The browser can be `chrome`, `edge`, `firefox`, `opera` or `safari` |
 | `online` | `false` | Appear online. The phone does not show notifications in the meantime |
 | `history` | `'off'` | Old messages that arrive when the client is linked: `'recent'` or `'full'`. See [History](#history) |
+| `converter` | | Makes stickers and thumbnails. See [Stickers and thumbnails](#stickers-and-thumbnails) |
 | `queue` | | Pace of what is sent. See [The sending queue](#the-sending-queue) |
 | `reconnect` | `{ attempts: Infinity, minDelayMs: 500, maxDelayMs: 60000 }` | Waits between attempts, which are random between those limits |
 | `proxy` | | `http://`, `https://` or `socks5://`, with user and password if needed. Files go through it too |
@@ -138,10 +139,11 @@ client.on('message', async message => {
 | `isGroup`, `fromMe`, `forwarded` | |
 | `mentions`, `mentionsMe` | Addresses of the people mentioned, and whether this account is one of them |
 | `quoted` | The message that this one answers |
+| `album` | The `id` of the message that announced the album, if it is part of one |
 | `expiresIn` | Seconds that it lasts, in chats with disappearing messages |
 | `raw` | The message as it travels in the protocol |
 
-`content.type` is one of `text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contacts`, `poll`, `event`, `groupInvite`, `choice` (a button or an option of a list) or `unsupported`. TypeScript knows what each one has:
+`content.type` is one of `text`, `image`, `video`, `audio`, `document`, `sticker`, `location`, `contacts`, `poll`, `event`, `groupInvite`, `album` (how many photos and videos come next), `choice` (a button or an option of a list) or `unsupported`. TypeScript knows what each one has:
 
 ```js
 client.on('message', ({ content }) => {
@@ -256,6 +258,24 @@ Votes are encrypted with a key that comes in the poll, so only the sessions that
 | `expiresIn` | Seconds that it lasts. By default, what the chat says. With `0` it stays |
 | `priority`, `idempotencyKey` | See [The sending queue](#the-sending-queue) |
 | `id` | Identifier of the message, if it has to be a specific one |
+| `waitForServer` | With `false`, `send()` ends as soon as the message leaves |
+
+### Answering faster
+
+`send()` waits until WhatsApp confirms, and that is almost all the time that it takes: a round trip over the internet. If the bot does not need that confirmation, it can go on earlier:
+
+```js
+await message.reply('Looking for it', { waitForServer: false })
+```
+
+The message does not reach the other person earlier. What changes is that the bot does not stand waiting. If something fails afterwards, it arrives as an `error` event.
+
+The first message to somebody takes longer, because their keys have to be requested. If you know who you are going to write to, ask for them before:
+
+```js
+await client.prepare('5215550000002')
+await client.prepare(group)
+```
 
 ## Files
 
@@ -277,16 +297,55 @@ await client.send('5215550000002', {
 
 They are encrypted and uploaded in pieces, so a file never has to fit in memory. Dimensions, duration and type are read from the file if its format is known. A text alone is never taken as a path, because it could have been written by somebody else to make a bot send its own files.
 
-Files are sent as they are. Voice messages have to be Ogg with Opus, and stickers WebP of 512 by 512 pixels.
-
-WhatsApp shows a small image until the file is downloaded. It is the property `thumbnail`: a JPEG of about 100 pixels, which a library such as `sharp` can create.
+To send several photos and videos together:
 
 ```js
-import sharp from 'sharp'
-
-const thumbnail = await sharp('photo.jpg').resize(100).jpeg().toBuffer()
-await client.send('5215550000002', { image: { path: 'photo.jpg' }, thumbnail })
+await client.sendAlbum('5215550000002', [
+  { image: { path: 'photo.jpg' }, caption: 'This is how it looks' },
+  { image: { path: 'avatar.jpg' } }
+])
 ```
+
+`message.replyAlbum()` does the same as an answer. Everything is uploaded before anything is sent: the album arrives whole or not at all.
+
+### Stickers and thumbnails
+
+Files are sent as they are: a sticker has to be WebP of 512 by 512 pixels, and a voice message, Ogg with Opus. With a `converter` there is no need to prepare them.
+
+```sh
+npm install sharp
+```
+
+```js
+import { Client } from 'argotic'
+import { sharpConverter } from 'argotic/converter'
+import { sqliteStore } from 'argotic/store/sqlite'
+
+const client = new Client({
+  store: sqliteStore('bot.db'),
+  converter: sharpConverter()
+})
+```
+
+From then on any image or GIF can be a sticker, and photos carry the small image that WhatsApp shows until they are downloaded:
+
+```js
+client.on('message', async message => {
+  if (message.content.type !== 'image' || message.text !== '!sticker') return
+  const image = await message.download()
+  await message.reply({ sticker: image, pack: 'My bot', author: 'Soblend' })
+})
+```
+
+| Option of a sticker | |
+| --- | --- |
+| `pack`, `author`, `emojis` | What is shown when it is touched. Also without a `converter`, if it is already WebP |
+| `fit` | `contain` shows the whole image, and is the usual one. `cover` crops it to fill the square |
+| `shape` | `square`, `rounded` or `circle` |
+
+Videos and audio also need [FFmpeg](https://ffmpeg.org/download.html): `sharpConverter({ ffmpeg: 'ffmpeg' })`. With it there are stickers of up to 6 seconds from a video, thumbnails of videos, and `voice: true` accepts an MP3.
+
+The thumbnail can also be given in `thumbnail`: a JPEG of about 100 pixels.
 
 To send a file to many chats, upload it once:
 
@@ -410,6 +469,7 @@ console.log(await client.groups.inviteLink(jid))
 | `inviteLink`, `revokeInviteLink`, `preview`, `join` | Links to join |
 | `acceptInvite` | An invitation that arrived in a message |
 | `requests`, `approve`, `reject` | People waiting to join |
+| `isAdmin` | Whether somebody is an administrator of the group. Without saying who, this account |
 | `leave` | |
 
 The picture is changed with `client.profile.setPicture(jpeg, group)`. The changes that others make arrive as `group` events:
@@ -595,11 +655,49 @@ router.command(
     setTimeout(() => message.reply(text), Number(minutes) * 60_000)
     await message.reply(`I will remind you in ${minutes} minutes`)
   },
-  { aliases: ['r'], description: 'remind 10 "take out the pizza"' }
+  { aliases: ['r'], usage: '<minutes> <text>', description: 'Tells you later' }
 )
+
+router.command('help', ({ message }) => message.reply(router.help()))
 
 client.use(router.middleware)
 ```
+
+A command can say where it works and for whom:
+
+```js
+import { CommandRouter } from 'argotic'
+
+const router = new CommandRouter({
+  prefix: '!',
+  onRefused({ message }, refusal) {
+    if (refusal.reason === 'cooldown') return message.reply(`Wait ${refusal.seconds} seconds`)
+    if (refusal.reason === 'adminsOnly') return message.reply('Only for administrators')
+  }
+})
+
+router.command(
+  'kick',
+  ({ client, message }) => client.groups.remove(message.chat, message.mentions),
+  { adminsOnly: true, needsAdmin: true, usage: '@person' }
+)
+router.command('dice', ({ message }) => message.reply(String(1 + Math.floor(Math.random() * 6))), {
+  cooldown: 10
+})
+
+client.use(router.middleware)
+```
+
+| Option of a command | |
+| --- | --- |
+| `groupsOnly`, `privateOnly` | Only in groups, or only in private |
+| `adminsOnly` | Only for the administrators of the group |
+| `needsAdmin` | Only where the bot is an administrator |
+| `allow` | Numbers that can use it, or a function that decides |
+| `cooldown` | Seconds that each person waits to repeat it |
+| `aliases`, `usage`, `description` | Other names, and what `router.help()` shows |
+
+Without `onRefused`, the bot does not answer to those who cannot use a command.
 
 ## Many sessions
 
@@ -779,8 +877,8 @@ console.log(childrenOf(childrenOf(answer)[0]).map(({ attrs }) => attrs.jid))
 ## What is missing
 
 - **Encryption**: the post-quantum versions of the connection and of the chats.
-- **Messages**: broadcast lists, albums, scheduled messages, and the ones of the assistants of Meta, which are encrypted in another way. Changes to a poll that was already sent. The proof that WhatsApp uses to check a message that somebody reports.
-- **Files**: thumbnails are not created and formats are not converted. The duration of AAC, AMR, FLAC and WebM files is not known, so it has to be given in `seconds`.
+- **Messages**: broadcast lists, scheduled messages, and the ones of the assistants of Meta, which are encrypted in another way. Changes to a poll that was already sent. The proof that WhatsApp uses to check a message that somebody reports.
+- **Files**: The duration of AAC, AMR, FLAC and WebM files is not known, so it has to be given in `seconds`.
 - **Groups**: a status published in a group arrives as one more message of the group. The picture of a community cannot be changed.
 - **Account**: choosing a username, or finding somebody by theirs. Labels of business accounts, and linking with a passkey.
 - **History**: statuses, calls, former members of a group, and the reactions and votes that old messages had.

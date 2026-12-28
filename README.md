@@ -60,11 +60,12 @@ await client.connect()
 
 ## What it does
 
-- **Messages**: text, replies, mentions, reactions, edits, deletions, polls, events, locations, contacts, pins, disappearing messages, and files that are sent and received in streaming.
+- **Messages**: text, replies, mentions, reactions, edits, deletions, polls, events, locations, contacts, pins, disappearing messages, albums, and files that are sent and received in streaming.
 - **Chats**: groups, communities, channels, statuses, history, and muting, pinning or archiving.
 - **Account**: profile, privacy, blocked people, presence, contacts and calls, which can be rejected.
 - **Sending queue**: priorities, limits for each session, retries, and keys that keep a message from being sent twice.
-- **Bots**: middleware, plugins and a command router.
+- **Bots**: middleware, plugins, and commands with permissions and waiting times.
+- **Stickers** from any photo, thumbnails and voice messages, with [`sharp`](https://sharp.pixelplumbing.com) if you install it.
 - **Many sessions** in one process, with memory, SQLite, PostgreSQL or Redis as the store.
 - **Metrics and traces**, which cost nothing while nobody uses them.
 - **A simulated server** to test bots without a WhatsApp account.
@@ -85,9 +86,7 @@ router.command('add', async ({ args, message }) => {
   await message.reply(`Total: ${total}`)
 })
 
-router.command('help', async ({ message }) => {
-  await message.reply(router.commands.map(({ name }) => `!${name}`).join('\n'))
-})
+router.command('help', ({ message }) => message.reply(router.help()))
 
 client.use(router.middleware)
 client.on('qr', ({ text }) => console.log(renderQr(text)))
@@ -190,8 +189,7 @@ These figures are only what each library does on the machine. The time that a me
 - Linking with a code, publishing in channels, joining groups, and changing the profile, the privacy or the contacts of the account have only been tested against the simulated server.
 - It does not make or answer calls. It can only reject them.
 - It does not have the post-quantum encryption that WhatsApp is introducing. Connections and chats use the usual one.
-- It does not create thumbnails or convert files: images, videos and stickers have to be ready to be sent.
-- Broadcast lists, albums, and messages of the assistants of Meta are not supported. The guide has [the complete list](docs/guide.md#what-is-missing).
+- Broadcast lists and messages of the assistants of Meta are not supported. The guide has [the complete list](docs/guide.md#what-is-missing).
 
 ## Documentation
 

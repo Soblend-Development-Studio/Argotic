@@ -25,6 +25,7 @@ src/
   app-state/    ajustes que comparten los dispositivos de la cuenta
   messages/     construir, cifrar, descifrar y reintentar mensajes; recibos
   media/        cifrado en streaming, subida, descarga y lectura de formatos
+  converter/    stickers, miniaturas y notas de voz, con sharp y FFmpeg
   session/      vinculación, login, consultas, keepalive, prekeys, dispositivos, reconexión
   signal/       X3DH, Double Ratchet, sender keys
   transport/    WebSocket, framing, Noise, proxies y el HTTP de los archivos
@@ -144,13 +145,19 @@ El handshake se escribe sobre `net` o `tls`. La lectura usa `onread` con un buff
 
 ### Ruta hacia el centro de datos de la cuenta
 
-Al entrar, WhatsApp manda en `edge_routing` unos bytes que dicen dónde vive la cuenta. La sesión los guarda y los repite al principio de la siguiente conexión, que así no da un rodeo en cada mensaje. La primera conexión de una cuenta va siempre sin ruta. Si una conexión con ruta falla, el siguiente intento va sin ella y el otro la vuelve a probar.
+Al entrar, WhatsApp manda en `edge_routing` unos bytes que dicen dónde vive la cuenta. La sesión los guarda y los repite al principio de la siguiente conexión, que así no da un rodeo en cada mensaje. La primera vez que una cuenta entra no la tiene: espera hasta un segundo a que llegue, antes de decir que está activa, y vuelve a entrar por ella. Tarda menos de un segundo y pasa una sola vez. Si una conexión con ruta falla, el siguiente intento va sin ella y el otro la vuelve a probar.
 
 Medido el 24-12-2026 con una cuenta real, alternando seis conexiones de cada clase: la mejor ida y vuelta de cada una fue de 247 ms de media sin ruta y de 200 ms con ella. Un viaje TCP a `web.whatsapp.com` tardaba unos 92 ms.
 
 ### Viajes del primer mensaje
 
-El primer texto a una persona necesita dos: la lista de sus dispositivos y el envío. Las claves de los demás dispositivos de la cuenta se piden al conectar, y su lista va en la misma consulta que la de la persona. Si esa persona tiene más dispositivos que el que ha escrito, pedir sus claves añade otro viaje.
+El primer texto a una persona necesita dos: la lista de sus dispositivos y el envío. Las claves de los demás dispositivos de la cuenta se piden al conectar, y su lista va en la misma consulta que la de la persona. Si esa persona tiene más dispositivos que el que ha escrito, pedir sus claves añade otro viaje. `prepare()` hace todo eso antes de que haga falta.
+
+En un grupo hay que saber además quién está. Esa lista se guarda, con sus administradores, y los cambios que ocurren con el cliente apagado llegan al volver. Cuando WhatsApp dice que pudo perderse alguno (`dirty` de `groups`), cambia un número de época y todas las listas guardadas dejan de valer.
+
+### Convertir archivos fuera del núcleo
+
+Hacer un sticker o una miniatura exige decodificar imágenes, y eso no se puede hacer bien sin código nativo. La librería define la interfaz `Converter` y trae una implementación con `sharp` en `argotic/converter`, que solo carga quien la importa. FFmpeg es un programa aparte y recibe únicamente archivos cuyo formato se reconoce por sus primeros bytes: una lista de reproducción es un texto que puede nombrar archivos del disco o direcciones de internet.
 
 ### Noise IK al reconectar
 

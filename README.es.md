@@ -60,11 +60,12 @@ await client.connect()
 
 ## Qué hace
 
-- **Mensajes**: texto, respuestas, menciones, reacciones, ediciones, eliminaciones, encuestas, eventos, ubicación, contactos, mensajes fijados y temporales, y archivos que se envían y se reciben en streaming.
+- **Mensajes**: texto, respuestas, menciones, reacciones, ediciones, eliminaciones, encuestas, eventos, ubicación, contactos, mensajes fijados y temporales, álbumes, y archivos que se envían y se reciben en streaming.
 - **Chats**: grupos, comunidades, canales, estados, historial, y silenciar, fijar o archivar.
 - **Cuenta**: perfil, privacidad, bloqueos, presencia, contactos y llamadas, que se pueden rechazar.
 - **Cola de envío**: prioridades, límites por sesión, reintentos y claves que evitan enviar dos veces el mismo mensaje.
-- **Bots**: middleware, plugins y un router de comandos.
+- **Bots**: middleware, plugins y comandos con permisos y tiempos de espera.
+- **Stickers** desde cualquier foto, miniaturas y notas de voz, con [`sharp`](https://sharp.pixelplumbing.com) si lo instalas.
 - **Muchas sesiones** en un solo proceso, con memoria, SQLite, PostgreSQL o Redis como almacén.
 - **Métricas y trazas**, sin coste mientras nadie las usa.
 - **Un servidor simulado** para probar bots sin una cuenta de WhatsApp.
@@ -85,9 +86,7 @@ router.command('suma', async ({ args, message }) => {
   await message.reply(`Total: ${total}`)
 })
 
-router.command('ayuda', async ({ message }) => {
-  await message.reply(router.commands.map(({ name }) => `!${name}`).join('\n'))
-})
+router.command('ayuda', ({ message }) => message.reply(router.help()))
 
 client.use(router.middleware)
 client.on('qr', ({ text }) => console.log(renderQr(text)))
@@ -190,8 +189,7 @@ Estas cifras son solo lo que hace cada librería en la máquina. Lo que tarda un
 - La vinculación con código, publicar en canales, entrar en grupos y cambiar el perfil, la privacidad o los contactos de la cuenta solo se han probado contra el servidor simulado.
 - No hace llamadas ni las contesta. Solo puede rechazarlas.
 - No tiene el cifrado poscuántico que WhatsApp está introduciendo. Las conexiones y los chats usan el habitual.
-- No crea miniaturas ni convierte archivos: las imágenes, los videos y los stickers tienen que estar listos para enviarse.
-- No admite listas de difusión, álbumes ni los mensajes de los asistentes de Meta. En la guía está [la lista completa](docs/guia.md#qué-falta).
+- No admite listas de difusión ni los mensajes de los asistentes de Meta. En la guía está [la lista completa](docs/guia.md#qué-falta).
 
 ## Documentación
 
