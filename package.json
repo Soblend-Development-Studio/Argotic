@@ -1,6 +1,6 @@
 {
   "name": "argotic",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "WhatsApp Web multi-device client for Node.js with its own protocol engine and no runtime dependencies",
   "keywords": [
     "whatsapp",
