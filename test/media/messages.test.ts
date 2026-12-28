@@ -41,6 +41,16 @@ async function temporaryFolder(context: TestContext): Promise<string> {
   return folder
 }
 
+/** Another folder for what the library leaves in the one of the system. */
+async function moveTemporaryFiles(context: TestContext): Promise<string> {
+  const previous = tmpdir()
+  const folder = await temporaryFolder(context)
+  const use = (path: string) => Object.assign(process.env, { TEMP: path, TMPDIR: path })
+  use(folder)
+  context.after(() => use(previous))
+  return folder
+}
+
 function contentOf<Type extends MessageContent['type']>(
   message: Message,
   type: Type
@@ -95,6 +105,7 @@ test('receives files in memory, in the disk and as a stream', async context => {
 
 test('sends what comes from an address or from a stream, whatever its size', async context => {
   const { ana, bot } = await startScene(context)
+  const folder = await moveTemporaryFiles(context)
   const contents = randomBytes(6_000_000)
   const site = createServer((request, response) => {
     if (request.url === '/latest') response.writeHead(302, { location: '/files/datos.zip' }).end()
@@ -115,8 +126,7 @@ test('sends what comes from an address or from a stream, whatever its size', asy
   const fromStream = await ana.next('message')
   assert.equal(contentOf(fromStream, 'document').file.mimeType, 'application/zip')
   assert.deepEqual(await fromStream.download(), contents)
-  const leftovers = (await readdir(tmpdir())).filter(name => /^argotic-[\da-f]{8}-/.test(name))
-  assert.deepEqual(leftovers, [])
+  assert.deepEqual(await readdir(folder), [])
 })
 
 test('fills in what a voice message, a video and a sticker need', async context => {

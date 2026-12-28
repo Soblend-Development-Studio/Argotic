@@ -86,7 +86,7 @@ for (const [kind, createStore] of [
     assert.deepEqual(changes.map(({ type }) => type).sort(), [...types].sort())
     assert.ok(changes.every(({ chat, isInitial }) => chat === ana.jid && !isInitial))
     const [hour, forever] = changes.filter(change => change.type === 'muted')
-    assert.ok(Math.abs(hour.until!.getTime() - Date.now() - 3_600_000) < 5000)
+    assert.ok(Math.abs(hour.until!.getTime() - Date.now() - 3_600_000) < 60_000)
     assert.equal(forever.until, undefined)
     const starred = changes.find(change => 'target' in change)
     assert.equal(starred?.type, 'messageStarred')

@@ -51,20 +51,22 @@ test('sends first what has more priority, and in order what has the same', async
   assert.deepEqual(order, ['urgent', 'one', 'two', 'three', 'low'])
 })
 
-test('respects the pace, after a burst', async () => {
+test('respects the pace, after a burst', async context => {
+  mockTimers(context)
+  let now = 0
+  context.mock.method(performance, 'now', () => now)
   const { queue, open } = createQueue({ rate: { messages: 2, seconds: 0.1 }, concurrency: 10 })
   open()
-  const startedAt = performance.now()
-  const times = await Promise.all(
-    Array.from({ length: 5 }, () =>
-      queue.dispatch(() => Promise.resolve(performance.now() - startedAt), details())
-    )
-  )
-  assert.ok(times[1] < 20, 'the first two leave together')
-  for (const [index, expected] of [50, 100, 150].entries()) {
-    const time = times[index + 2]
-    assert.ok(time >= expected - 2 && time < expected + 40, `${time} is not about ${expected}`)
+  const times: number[] = []
+  const send = () => Promise.resolve(times.push(now))
+  const sent = Array.from({ length: 5 }, () => queue.dispatch(send, details()))
+  while (now < 200) {
+    await new Promise(resolve => setImmediate(resolve))
+    now++
+    context.mock.timers.tick(1)
   }
+  await Promise.all(sent)
+  assert.deepEqual(times, [0, 0, 50, 100, 150])
 })
 
 test('sends again what failed because of the connection, in its place', async () => {
