@@ -4,8 +4,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import sharp from 'sharp'
+import sharp, { type Sharp } from 'sharp'
 import { sharpConverter } from '../../src/converter/sharp.ts'
+import { randomBytes } from '../../src/crypto/primitives.ts'
 import type { Message } from '../../src/index.ts'
 import { probeFile } from '../../src/media/probe/probe.ts'
 import { signSticker } from '../../src/media/sticker-file.ts'
@@ -19,18 +20,21 @@ const skip = FFMPEG ? false : 'set ARGOTIC_TEST_FFMPEG to the path of FFmpeg'
 const photo = (width: number, height: number) =>
   sharp({ create: { width, height, channels: 3, background: '#F2401B' } })
 
+/** The hardest image to compress. */
+const noise = () =>
+  sharp(randomBytes(512 * 512 * 3), { raw: { width: 512, height: 512, channels: 3 } })
+
+async function animate(images: readonly Sharp[]): Promise<Sharp> {
+  const frames = await Promise.all(images.map(image => image.png().toBuffer()))
+  return sharp(frames, { join: { animated: true } })
+}
+
 /** Two frames of different colours. */
 async function animation(): Promise<Buffer> {
-  const frames = await Promise.all(
-    ['red', 'blue'].map(background =>
-      sharp({ create: { width: 60, height: 40, channels: 3, background } })
-        .png()
-        .toBuffer()
-    )
+  const [red, blue] = ['red', 'blue'].map(background =>
+    sharp({ create: { width: 60, height: 40, channels: 3, background } })
   )
-  return sharp(frames, { join: { animated: true } })
-    .gif({ delay: [100, 100] })
-    .toBuffer()
+  return (await animate([red, blue])).gif({ delay: [100, 100] }).toBuffer()
 }
 
 /** Opacity from 0 to 255 of a point of the first frame. */
@@ -65,15 +69,20 @@ test('makes stickers from any image', async () => {
   const round = await converter.sticker(wide, { fit: 'cover', shape: 'circle' })
   assert.equal(await opacityAt(round, 2, 2), 0)
   assert.equal(await opacityAt(round, 256, 256), 255)
+
+  const lying = await photo(800, 400).withMetadata({ orientation: 6 }).jpeg().toBuffer()
+  const straight = await converter.sticker(lying, {})
+  assert.deepEqual([await opacityAt(straight, 256, 5), await opacityAt(straight, 5, 256)], [255, 0])
 })
 
 test('a sticker is not heavier than what WhatsApp shows', async () => {
-  const pixels = Buffer.from(Array.from({ length: 512 * 512 * 3 }, (_, i) => (i * 7919) % 251))
-  const noise = await sharp(pixels, { raw: { width: 512, height: 512, channels: 3 } })
-    .png()
-    .toBuffer()
-  const sticker = await sharpConverter().sticker(noise, {})
-  assert.ok(sticker.length <= 100_000, `${sticker.length} bytes`)
+  const converter = sharpConverter()
+  const still = await converter.sticker(await noise().png().toBuffer(), {})
+  assert.ok(still.length <= 100_000, `${still.length} bytes`)
+  const animated = await animate(Array.from({ length: 12 }, noise))
+  const heavy = await animated.webp({ effort: 0 }).toBuffer()
+  const moving = await converter.sticker(heavy, { shape: 'circle' })
+  assert.ok(moving.length <= 500_000, `${moving.length} bytes`)
 })
 
 test('an animation is still one, also with another shape', async () => {
