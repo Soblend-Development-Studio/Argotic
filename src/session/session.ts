@@ -323,6 +323,7 @@ export class Session implements PreKeyHost {
         continue
       }
       if (end.retry === 'never') return end.error
+      if (end.retry === 'reroute') continue
       if (end.retry === 'now' && !hurried) {
         hurried = true
         continue
@@ -386,6 +387,7 @@ export class Session implements PreKeyHost {
       device: this.device,
       target,
       route,
+      needsRoute: this.credentials.route === undefined,
       queryTimeoutMs,
       afterCommit: action => {
         this.journal.afterCommit(action)

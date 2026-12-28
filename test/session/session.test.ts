@@ -5,9 +5,7 @@ import { node } from '../../src/binary/node.ts'
 import { generateDhKeyPair } from '../../src/crypto/keys.ts'
 import { ArgoticError, BannedError } from '../../src/errors.ts'
 import { HandshakeMessage, encode } from '../../src/proto/index.ts'
-import type { Credentials } from '../../src/session/credentials.ts'
 import { DEFAULT_VERSION } from '../../src/session/login.ts'
-import type { Session } from '../../src/session/session.ts'
 import { memoryStore } from '../../src/store/memory.ts'
 import { ServerHandshake, createServerIdentity } from '../../src/testing/noise.ts'
 import { Connection } from '../../src/transport/connection.ts'
@@ -140,22 +138,21 @@ test('comes back by the route that the server gave, also in another process', as
     createSession(context, server, { store }),
     server.phone('5215550001')
   )
-  assert.deepEqual(routes, [undefined, undefined], 'one to link and another to log in')
-  await until(() => session.isOpen && storesRoute(session))
+  const [linking, first, second, ...others] = routes
+  assert.deepEqual([linking, first], [undefined, undefined], 'to link and to log in')
+  assert.match(second!, /^[0-9a-f]{12}$/)
+  assert.deepEqual(others, [])
   server.disconnectAll()
   await until(() => !session.isOpen)
   await session.start()
   await session.stop()
   await createSession(context, server, { store }).session.start()
-  assert.equal(routes.length, 4)
-  assert.match(routes[2]!, /^[0-9a-f]{12}$/)
-  assert.equal(routes[3], routes[2])
+  assert.deepEqual(routes.slice(3), [second, second])
 })
 
 test('does without the route when it stops working, and tries it again later', async context => {
   const server = await startServer(context)
   const session = await pairSession(createSession(context, server), server.phone('5215550001'))
-  await until(() => storesRoute(session))
   const routes = watchRoutes(context, route => route !== undefined)
   server.disconnectAll()
   await until(() => !session.isOpen)
@@ -363,9 +360,4 @@ function watchRoutes(
     return Promise.reject(new ArgoticError('CONNECTION_FAILED', 'The route is broken'))
   })
   return routes
-}
-
-function storesRoute(session: Session): boolean {
-  const { credentials } = session as unknown as { credentials: Credentials }
-  return credentials.route !== undefined
 }

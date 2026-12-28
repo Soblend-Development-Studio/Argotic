@@ -228,6 +228,7 @@ export function rosterOf(
       }
       return Promise.resolve({
         members: group?.memberJids ?? [],
+        admins: Array.from(group?.admins ?? [], ({ lid }) => lid),
         expiresIn: group?.settings.expiresIn ?? 0,
         isAnnouncements: group?.isAnnouncements ?? false
       })

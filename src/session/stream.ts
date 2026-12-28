@@ -11,6 +11,8 @@ import { judgeFailure, judgeStreamError, type Verdict } from './verdict.ts'
 
 const PING_MIN_MS = 20_000
 const PING_MAX_MS = 30_000
+/** The route comes right after the login. Without it everything works, only slower. */
+const ROUTE_WAIT_MS = 1000
 
 const PING = { xmlns: 'w:p', type: 'get', to: SERVER_JID } as const
 
@@ -24,6 +26,8 @@ export interface StreamHost {
   readonly device: DeviceDescription
   readonly target: StreamTarget
   readonly route: Buffer | undefined
+  /** No connection has learned the route yet. */
+  readonly needsRoute: boolean
   readonly queryTimeoutMs: number
   afterCommit(action: () => void): void
   onQr(code: QrCode): void
@@ -58,6 +62,7 @@ export class Stream {
   private readonly pairing: Pairing
   private readonly catchUp = new OfflineCatchUp(size => this.requestOffline(size))
   private readonly end = Promise.withResolvers<StreamEnd>()
+  private readonly routed = Promise.withResolvers<true>()
   private connection!: Connection
   private verdict: Verdict | undefined
   private pingTimer: NodeJS.Timeout | undefined
@@ -195,7 +200,10 @@ export class Stream {
   private receiveBulletin(stanza: BinaryNode): void {
     const dirty = findChild(stanza, 'dirty')
     const route = findChild(findChild(stanza, 'edge_routing'), 'routing_info')?.content
-    if (route instanceof Uint8Array && route.length > 0) this.host.onRoute(Buffer.from(route))
+    if (route instanceof Uint8Array && route.length > 0) {
+      this.host.onRoute(Buffer.from(route))
+      this.routed.resolve(true)
+    }
     if (findChild(stanza, 'offline_preview')) this.catchUp.start()
     if (findChild(stanza, 'offline')) {
       this.catchUp.stop()
@@ -216,6 +224,10 @@ export class Stream {
   private async logIn(success: BinaryNode): Promise<void> {
     try {
       await this.host.onLogin(success)
+      if (this.host.needsRoute && (await this.learnsRoute())) {
+        this.close({ error: undefined, retry: 'reroute' })
+        return
+      }
       const activated = this.query({ xmlns: 'passive', type: 'set', content: [node('active')] })
       this.ready = true
       // Before the answer, because messages may come right behind it in the same read.
@@ -227,6 +239,17 @@ export class Stream {
       })
       this.close({ error, retry: 'later' })
     }
+  }
+
+  /** Before the client says that it is active, so that nothing is interrupted. */
+  private async learnsRoute(): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined
+    const expired = new Promise<false>(resolve => {
+      timer = setTimeout(resolve, ROUTE_WAIT_MS, false)
+    })
+    const learned = await Promise.race([this.routed.promise, this.ended.then(() => false), expired])
+    clearTimeout(timer)
+    return learned
   }
 
   private requestOffline(size: number): void {

@@ -5,7 +5,8 @@ import { ArgoticError, BannedError } from '../errors.ts'
 export interface Verdict {
   /** Undefined when we closed it ourselves. */
   error: ArgoticError | undefined
-  retry: 'later' | 'never' | 'now'
+  /** With `reroute`, the server has just said a better way to reach it. */
+  retry: 'later' | 'never' | 'now' | 'reroute'
 }
 
 const TEMPORARY_BANS: Record<string, string> = {
