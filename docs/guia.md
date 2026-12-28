@@ -270,12 +270,14 @@ await message.reply('Voy a buscarlo', { waitForServer: false })
 
 El mensaje no llega antes a la otra persona. Lo que cambia es que el bot no se queda esperando. Si algo falla después, llega como un evento `error`.
 
-El primer mensaje a alguien tarda más, porque hay que pedir sus claves. Si sabes a quién vas a escribir, pídelas antes:
+Contestar a quien te escribe es igual de rápido desde la primera vez. El primer mensaje a un grupo, o a alguien que nunca ha escrito, tarda más, porque antes hay que pedir sus claves. Si sabes a quién vas a escribir, pídelas antes:
 
 ```js
 await client.prepare('5215550000002')
 await client.prepare(group)
 ```
+
+Si esa persona usa también WhatsApp Web, el primer mensaje puede aparecer ahí un instante después que en su teléfono.
 
 ## Archivos
 
@@ -347,7 +349,13 @@ Los videos y el audio necesitan además [FFmpeg](https://ffmpeg.org/download.htm
 
 La miniatura se puede dar hecha en `thumbnail`: un JPEG de unos 100 píxeles.
 
-Para enviar un archivo a muchos chats, súbelo una sola vez:
+### El mismo archivo muchas veces
+
+Argotic recuerda durante dos días lo que ha subido. Si envías otra vez el mismo archivo, al mismo chat o a otro, no lo sube de nuevo, y sale casi tan rápido como un texto. Si el archivo cambia, lo nota.
+
+Se sube siempre lo que solo se puede ver una vez, lo que va a un canal y lo que pasa de 4 MB si viene de una dirección o de un stream. En las imágenes son 32 MB.
+
+Para tenerlo listo antes de que haga falta, o para usarlo también después de reiniciar, súbelo tú y guarda lo que devuelve:
 
 ```js
 const menu = await client.media.upload('document', { path: 'invoice.pdf' })

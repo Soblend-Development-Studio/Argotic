@@ -68,7 +68,7 @@ Cuando llega la respuesta a algo que el programa espera, la cola cede una vuelta
 ```text
 send()
   → esperar a que haya conexión
-  → subir el archivo, si lo hay
+  → subir el archivo, si lo hay y no se había subido
   → contenido → protobuf, una sola vez
   → cola (prioridad, ritmo, reintentos)
   → turno del chat
@@ -78,6 +78,7 @@ send()
   → confirmar estado
   → nodo → Noise → un solo buffer → socket
   → esperar el ack del servidor
+  → en un chat privado, copias para los dispositivos que faltaban
 ```
 
 Un mensaje se cifra cuando sale, no cuando entra en la cola, así que uno que espera no retiene claves. Los de un mismo chat salen en el orden en que se enviaron.
@@ -151,13 +152,19 @@ Medido el 24-12-2026 con una cuenta real, alternando seis conexiones de cada cla
 
 ### Viajes del primer mensaje
 
-El primer texto a una persona necesita dos: la lista de sus dispositivos y el envío. Las claves de los demás dispositivos de la cuenta se piden al conectar, y su lista va en la misma consulta que la de la persona. Si esa persona tiene más dispositivos que el que ha escrito, pedir sus claves añade otro viaje. `prepare()` hace todo eso antes de que haga falta.
+Cada dispositivo recibe su propia copia cifrada, y para eso hay que saber cuáles tiene cada persona y tener sus claves. Son dos consultas, y cada una es un viaje. Antes de enviar solo se espera por lo imprescindible:
+
+- **A quien ya ha escrito, nada.** Con su teléfono ya hay una sesión y el mensaje sale para él. Los demás dispositivos, suyos y de la cuenta, reciben la copia después, con el mismo identificador y `device_fanout="false"`. `LateCopies` mantiene el orden: un dispositivo al que le falta un mensaje no recibe antes el siguiente.
+- **A quien nunca ha escrito, su lista y sus claves.** Se piden a la vez si se conoce su LID, porque todo el mundo tiene al menos un teléfono. Con solo el número van una detrás de otra: WhatsApp responde `400` a quien pide claves por número.
+- **A un grupo, las de todos.** El servidor reparte el mensaje también a los dispositivos que no tienen la clave, y en ellos se vería «Esperando este mensaje» hasta que la pidieran.
+
+Las listas de dispositivos se dan por buenas 30 días. Cuando el servidor cuenta otros, el ack trae su `phash`: en un chat privado se completa ese mismo mensaje, y en un grupo se actualizan los miembros, las listas y las claves sin que nadie espere, para el siguiente. Los dispositivos de la propia cuenta se piden al conectar, y `prepare()` hace lo mismo con quien se le diga.
 
 En un grupo hay que saber además quién está. Esa lista se guarda, con sus administradores, y los cambios que ocurren con el cliente apagado llegan al volver. Cuando WhatsApp dice que pudo perderse alguno (`dirty` de `groups`), cambia un número de época y todas las listas guardadas dejan de valer.
 
 ### Convertir archivos fuera del núcleo
 
-Hacer un sticker o una miniatura exige decodificar imágenes, y eso no se puede hacer bien sin código nativo. La librería define la interfaz `Converter` y trae una implementación con `sharp` en `argotic/converter`, que solo carga quien la importa. FFmpeg es un programa aparte y recibe únicamente archivos cuyo formato se reconoce por sus primeros bytes: una lista de reproducción es un texto que puede nombrar archivos del disco o direcciones de internet.
+Hacer un sticker o una miniatura exige decodificar imágenes, y eso no se puede hacer bien sin código nativo. La librería define la interfaz `Converter` y trae una implementación con `sharp` en `argotic/converter`, que solo carga quien la importa. Una imagen quieta se decodifica una sola vez: el recorte y los intentos con menos calidad trabajan sobre los mismos píxeles. FFmpeg es un programa aparte y recibe únicamente archivos cuyo formato se reconoce por sus primeros bytes: una lista de reproducción es un texto que puede nombrar archivos del disco o direcciones de internet.
 
 ### Noise IK al reconectar
 
@@ -194,13 +201,17 @@ Si un mensaje no se descifra se pide otra copia, hasta cinco veces, y después s
 
 `SendQueue` decide cuándo sale cada mensaje: prioridad, ritmo por sesión, envíos simultáneos y reintentos. Se reintenta lo que puede mejorar con el tiempo (sin conexión, 429, 5xx) y siempre con el mismo identificador, de modo que el servidor descarta el duplicado si el primero sí llegó. Una `idempotencyKey` produce un identificador determinista por la misma razón.
 
-Al cerrar, lo que espera se rechaza con `CONNECTION_CLOSED` y lo que ya salió tiene hasta cinco segundos para recibir su ack.
+Al cerrar, lo que espera se rechaza con `CONNECTION_CLOSED` y lo que ya salió tiene hasta cinco segundos para recibir su ack, y otros cinco para llegar a los dispositivos que faltaban.
 
 ### Archivos
 
 La dirección de subida incluye el hash del archivo cifrado, así que hay que cifrarlo entero antes de enviar el primer byte. Si el origen se puede leer otra vez (una ruta, un buffer), se cifra de nuevo mientras se envía, que cuesta menos que guardarlo. Si es un stream de un solo uso, el resultado se guarda: hasta 4 MB en memoria y después en un archivo temporal.
 
 Se trabaja en trozos de 256 KB para no ocupar el bucle de eventos más de un milisegundo. Las descargas se reanudan donde quedaron.
+
+`Uploads` recuerda lo subido durante dos días, que es lo que hace WhatsApp Web, junto con su miniatura. Un archivo se reconoce por su contenido, o por su tamaño y su fecha si es una ruta, y por todo lo que cambia el resultado: el tipo, el nombre o la forma de un sticker. Los envíos simultáneos comparten la subida. Lo que solo se puede leer una vez se lee antes de decidir, hasta 4 MB, o 32 en las imágenes, que de todos modos hacen falta para la miniatura.
+
+El permiso para subir se pide al conectar. Tiene dos plazos: a los cinco minutos (`ttl`) puede haber servidores mejores, y se renueva mientras se sigue usando el que hay; a las seis horas (`auth_ttl`) deja de valer. Las conexiones con esos servidores se conservan 60 segundos sin uso, porque ellos las cierran a los 70.
 
 Una cadena de texto nunca es un origen válido. Si lo fuera, un bot que reenviara lo que le escriben podría acabar enviando `/etc/passwd`. Hay que pedirlo con `{ path }` o `{ url }`.
 
@@ -239,6 +250,7 @@ Usan `node:diagnostics_channel`. Sin suscriptores, el coste es comprobar una pro
 | Mensajes enviados, por si hay que repetirlos | 256 |
 | Identificadores recientes, para no anunciar dos veces | 1 024 |
 | Claves de idempotencia | 256 |
+| Archivos subidos que se recuerdan | 128 |
 | Stanzas por procesar | se pausa el socket con 512 |
 | Mensajes en la cola de envío | 10 000, configurable |
 
