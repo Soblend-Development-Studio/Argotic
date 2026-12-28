@@ -15,7 +15,7 @@ import type { Message } from '../../src/messages/message.ts'
 import type { MockPhone } from '../../src/testing/phone.ts'
 import type { MockServer } from '../../src/testing/server.ts'
 import { jpeg, mp4, png, voice, webp } from '../support/files.ts'
-import { startBot, type Bot } from '../support/messages.ts'
+import { holdAnswers, startBot, type Bot } from '../support/messages.ts'
 import { startServer } from '../support/session.ts'
 
 interface Scene {
@@ -161,6 +161,13 @@ test('uploads a file only once to send it many times', async context => {
     assert.deepEqual(await message.download(), picture)
   }
   assert.deepEqual(paths, [file.directPath, file.directPath])
+})
+
+test('has the permission to upload files since it connects', async context => {
+  const { ana, bot } = await startScene(context)
+  const { asked } = holdAnswers(context, bot.session)
+  await bot.messenger.send(ana.jid, { image: jpeg(640, 480) })
+  assert.ok(!asked.includes('w:m'))
 })
 
 test('answers with the file of the message that somebody quotes', async context => {

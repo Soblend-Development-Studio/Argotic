@@ -12,7 +12,8 @@ import { dial, type DialOptions } from './dial.ts'
 
 const CONNECT_TIMEOUT_MS = 20_000
 const STALL_TIMEOUT_MS = 30_000
-const IDLE_CONNECTION_MS = 10_000
+/** The servers where WhatsApp keeps the files close them after 70 seconds. */
+const IDLE_CONNECTION_MS = 60_000
 const MAX_REDIRECTS = 5
 
 export interface HttpRequest {
@@ -67,16 +68,23 @@ export class HttpClient {
     }
     const agent = url.protocol === 'https:' ? this.secure : this.plain
     const outgoing = request(url, { agent, method, headers, signal, timeout: STALL_TIMEOUT_MS })
-    const answer = await new Promise<IncomingMessage>((resolve, reject) => {
-      outgoing.once('response', resolve)
-      // These stay after the answer, because the connection can fail while the body still leaves.
-      outgoing.on('error', reject)
-      outgoing.on('timeout', () => outgoing.destroy(new Error(`${url.host} does not answer`)))
-      if (body) pipeline(body, outgoing).catch(reject)
-      else outgoing.end()
-    })
-    outgoing.setTimeout(0)
-    return answer
+    try {
+      const answer = await new Promise<IncomingMessage>((resolve, reject) => {
+        outgoing.once('response', resolve)
+        // These stay after the answer, because the connection can fail while the body still leaves.
+        outgoing.on('error', reject)
+        outgoing.on('timeout', () => outgoing.destroy(new Error(`${url.host} does not answer`)))
+        if (body) pipeline(body, outgoing).catch(reject)
+        else outgoing.end()
+      })
+      outgoing.setTimeout(0)
+      return answer
+    } catch (error) {
+      const wasClosed = (error as NodeJS.ErrnoException).code === 'ECONNRESET'
+      // The server got tired of an idle connection just when it was going to be used again.
+      if (wasClosed && outgoing.reusedSocket && !body) return this.send(url, options)
+      throw error
+    }
   }
 
   /** Asks for a page or a file, wherever it was moved to. */

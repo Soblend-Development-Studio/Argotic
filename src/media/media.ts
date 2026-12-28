@@ -50,14 +50,21 @@ export interface UploadOptions extends TransferOptions {
 /** The files of the messages: what is sent and what is received. */
 export class Media {
   private readonly http: HttpClient
-  private readonly servers: MediaServers
+  private readonly findServers: () => MediaServers
   private readonly uploads = new Limiter(MAX_UPLOADS_AT_ONCE)
+  private servers: MediaServers
   private closing = createAborter()
 
   /** @internal */
   constructor(ask: Ask, { isSecure, ...dialing }: MediaOptions) {
     this.http = new HttpClient(dialing)
-    this.servers = new MediaServers(ask, this.http, isSecure)
+    this.findServers = () => new MediaServers(ask, this.http, isSecure)
+    this.servers = this.findServers()
+  }
+
+  /** @internal Has to be called on each connection, so that the first upload does not wait. */
+  prepare(): void {
+    this.servers.prepare()
   }
 
   /**
@@ -118,6 +125,8 @@ export class Media {
   close(): void {
     this.closing.abort(new ArgoticError('CONNECTION_CLOSED', 'The client was closed'))
     this.closing = createAborter()
+    // What starts later has to ask where they are, and that fails while the client is closed.
+    this.servers = this.findServers()
     this.http.close()
   }
 

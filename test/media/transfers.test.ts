@@ -1,34 +1,15 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { describe, test, type TestContext } from 'node:test'
+import type { ServerResponse } from 'node:http'
+import { Socket } from 'node:net'
+import { describe, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { node } from '../../src/binary/node.ts'
+import type { BinaryNode } from '../../src/binary/node.ts'
 import { randomBytes } from '../../src/crypto/primitives.ts'
-import { Media } from '../../src/media/media.ts'
-import { collect } from '../../src/media/pieces.ts'
+import { ArgoticError } from '../../src/errors.ts'
+import { openMedia, startStorage, type Reply } from '../support/storage.ts'
 
-/** What the server does with a request. `file` is what it should answer to a download. */
-type Reply = (response: ServerResponse, request: IncomingMessage, file: Buffer) => void
-
-interface Storage {
-  host: string
-  /** Method and range of everything that was requested. */
-  requests: string[]
-  /** How the next requests fail, before going back to normal. */
-  failures: Reply[]
-}
-
-const store = (response: ServerResponse, request: IncomingMessage, files: Buffer[]) =>
-  collect(request).then(contents => {
-    response.end(JSON.stringify({ direct_path: `/files/${files.push(contents) - 1}` }))
-  })
-
-const serve: Reply = (response, { headers }, file) => {
-  const start = Number(/\d+/.exec(headers.range ?? '')?.[0] ?? 0)
-  response.writeHead(start > 0 ? 206 : 200).end(file.subarray(start))
-}
+const TEN_MINUTES_MS = 10 * 60 * 1000
+const SIX_HOURS_MS = 6 * 3600 * 1000
 
 const refuse =
   (status: number): Reply =>
@@ -43,41 +24,6 @@ const cutAt =
     response.writeHead(200, { 'content-length': file.length })
     response.write(file.subarray(0, length), () => response.destroy())
   }
-
-async function startStorage(context: TestContext): Promise<Storage> {
-  const requests: string[] = []
-  const failures: Reply[] = []
-  const files: Buffer[] = []
-  const server = createServer((request, response) => {
-    const { method, headers, url } = request
-    requests.push(`${method} ${headers.range ?? ''}`.trim())
-    const file = files[Number(/^\/files\/(\d+)/.exec(url!)?.[1])]
-    const failure = failures.shift()
-    if (failure) failure(response, request, file)
-    else if (method === 'POST') void store(response, request, files)
-    else serve(response, request, file)
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  context.after(() => {
-    server.close()
-    server.closeAllConnections()
-  })
-  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, requests, failures }
-}
-
-/** `permissions` has one entry for each time that the chat server was asked where to upload. */
-function openMedia(context: TestContext, ...hosts: string[]): Media & { permissions: number[] } {
-  const permissions: number[] = []
-  const ask = () => {
-    const attrs = { auth: `permission-${permissions.push(Date.now())}`, ttl: '300' }
-    const list = hosts.map(hostname => node('host', { hostname }))
-    return Promise.resolve(node('iq', {}, [node('media_conn', attrs, list)]))
-  }
-  const media = new Media(ask, { isSecure: false })
-  context.after(() => media.close())
-  return Object.assign(media, { permissions })
-}
 
 describe('a transfer', { concurrency: true }, () => {
   test('is tried again when the server fails', async context => {
@@ -129,6 +75,14 @@ describe('a transfer', { concurrency: true }, () => {
     failures.push(refuse(401))
     await media.upload('document', randomBytes(1000))
     assert.equal(media.permissions.length, 2)
+  })
+
+  test('starts with the permission that was asked for before', async context => {
+    const { host } = await startStorage(context)
+    const media = openMedia(context, host)
+    media.prepare()
+    await media.upload('document', randomBytes(1000))
+    assert.equal(media.permissions.length, 1)
   })
 
   test('shares the permission with the ones that start at the same time', async context => {
@@ -220,6 +174,76 @@ describe('a transfer', { concurrency: true }, () => {
     const longer = { ...file, size: file.size - 1 }
     await assert.rejects(media.download(longer), { reason: 'corrupt' })
   })
+})
+
+test('does not wait for a permission while it has one', async context => {
+  const { host, requests } = await startStorage(context)
+  const media = openMedia(context, host)
+  const { ask: answer } = media
+  const upload = () => media.upload('document', randomBytes(1000))
+  await upload()
+
+  context.mock.timers.enable({ apis: ['Date'], now: Date.now() + TEN_MINUTES_MS })
+  media.ask = () => Promise.reject(new Error('the chat server is away'))
+  await upload()
+  const { promise, resolve } = Promise.withResolvers<BinaryNode>()
+  const asking = context.mock.fn(() => promise)
+  media.ask = asking
+  await Promise.all([upload(), upload()])
+  assert.equal(asking.mock.callCount(), 1)
+  assert.equal(requests.length, 4)
+
+  context.mock.timers.tick(SIX_HOURS_MS)
+  const waiting = upload()
+  await sleep(50)
+  assert.equal(requests.length, 4, 'the one it had is over')
+  resolve(await answer({ xmlns: 'w:m', type: 'set' }))
+  await waiting
+  assert.equal(asking.mock.callCount(), 1)
+})
+
+test('nothing is downloaded once the client is closed', async context => {
+  const { host, requests } = await startStorage(context)
+  const file = await openMedia(context, host).upload('document', randomBytes(1000))
+  const media = openMedia(context, host)
+  const { ask } = media
+  const closed = new ArgoticError('CONNECTION_CLOSED', 'The session is not connected')
+  const refuseLater = () => {
+    media.close()
+    media.ask = () => Promise.reject(closed)
+  }
+
+  const { promise: arrived, resolve: arrive } = Promise.withResolvers<void>()
+  media.ask = query => arrived.then(() => ask(query))
+  media.prepare()
+  refuseLater()
+  arrive()
+  await new Promise(setImmediate)
+  await assert.rejects(media.download(file), closed)
+
+  media.ask = ask
+  await media.download(file)
+  refuseLater()
+  await assert.rejects(media.download(file), closed)
+  assert.deepEqual(requests, ['POST', 'GET'])
+})
+
+test('connects again if the server closed a connection that was idle', async context => {
+  const { host, requests, failures } = await startStorage(context)
+  const media = openMedia(context, host)
+  const { directPath } = await media.upload('document', randomBytes(1000))
+  const url = `http://${host}${directPath}`
+  const contents = await media.load({ url })
+  failures.push((_response, request) => request.socket.destroy())
+  assert.deepEqual(await media.load({ url }), contents)
+  assert.deepEqual(requests, ['POST', 'GET', 'GET', 'GET'])
+})
+
+test('what is small does not wait to fill a packet', async context => {
+  const { host } = await startStorage(context)
+  const setNoDelay = context.mock.method(Socket.prototype, 'setNoDelay')
+  await openMedia(context, host).upload('document', randomBytes(1000))
+  assert.deepEqual(setNoDelay.mock.calls[0].arguments, [true])
 })
 
 test('does not wait forever for a server that stops sending', async context => {

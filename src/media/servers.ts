@@ -11,8 +11,8 @@ import { collect } from './pieces.ts'
 const MAX_ATTEMPTS = 4
 const RETRY_DELAY_MS = 500
 const DEFAULT_LIFETIME_S = 300
-/** The permission is renewed a little before it ends, to not start something with it at the end. */
-const RENEWAL_MARGIN_S = 30
+/** Nothing is started with a permission that is about to end. */
+const LIFETIME_MARGIN_S = 30
 const HEADERS = { origin: WHATSAPP_ORIGIN, referer: `${WHATSAPP_ORIGIN}/` }
 
 const UPLOAD_TYPE: Record<MediaKind, string> = {
@@ -38,6 +38,8 @@ const UNAUTHORISED: ReadonlySet<number> = new Set([401, 403])
 interface Access {
   auth: string
   hosts: string[]
+  /** Since then there may be better servers, although the permission is still valid. */
+  refreshAt: number
   expiresAt: number
 }
 
@@ -59,6 +61,11 @@ export class MediaServers {
     this.ask = ask
     this.http = http
     this.scheme = isSecure ? 'https' : 'http'
+  }
+
+  /** Asks for the permission before it is needed. If it fails, whoever needs it asks again. */
+  prepare(): void {
+    this.currentAccess().catch(() => undefined)
   }
 
   async upload(kind: MediaKind, parcel: Parcel, signal: AbortSignal): Promise<StoredFile> {
@@ -159,7 +166,15 @@ export class MediaServers {
   }
 
   private currentAccess(): Promise<Access> {
-    if (this.access && Date.now() < this.access.expiresAt) return Promise.resolve(this.access)
+    const now = Date.now()
+    const { access } = this
+    if (!access || now >= access.expiresAt) return this.renewAccess()
+    // Nobody waits for this one, so neither does its failure matter.
+    if (now >= access.refreshAt) this.renewAccess().catch(() => undefined)
+    return Promise.resolve(access)
+  }
+
+  private renewAccess(): Promise<Access> {
     this.asking ??= this.requestAccess().finally(() => (this.asking = undefined))
     return this.asking
   }
@@ -175,14 +190,17 @@ export class MediaServers {
     const hosts = childrenOf(connection)
       .filter(({ tag, attrs }) => tag === 'host' && attrs.hostname)
       .map(({ attrs }) => attrs.hostname!)
-    const { auth, ttl } = connection?.attrs ?? {}
+    const { auth, ttl, auth_ttl: authTtl = ttl } = connection?.attrs ?? {}
     if (!auth || hosts.length === 0) {
       throw new MediaError('unreachable', 'WhatsApp did not say where files are kept')
     }
-    const lifetime = Number(ttl ?? DEFAULT_LIFETIME_S) - RENEWAL_MARGIN_S
-    this.access = { auth, hosts, expiresAt: Date.now() + lifetime * 1000 }
+    this.access = { auth, hosts, refreshAt: endOf(ttl), expiresAt: endOf(authTtl) }
     return this.access
   }
+}
+
+function endOf(lifetime = String(DEFAULT_LIFETIME_S)): number {
+  return Date.now() + (Number(lifetime) - LIFETIME_MARGIN_S) * 1000
 }
 
 /** Waits before trying again, or throws if there is no point in it. */

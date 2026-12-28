@@ -40,6 +40,8 @@ export async function dial(
 }
 
 function opened<T extends Socket>(socket: T, event: string, signal: AbortSignal): Promise<T> {
+  // What is small, as the end of a file, would wait for the other side to confirm the rest.
+  socket.setNoDelay(true)
   return new Promise((resolve, reject) => {
     const settle = () => {
       socket.off(event, succeed)

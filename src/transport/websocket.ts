@@ -143,7 +143,6 @@ export class WebSocketClient {
   private attach(socket: Socket, receive: (chunk: Buffer) => void): void {
     this.socket = socket
     this.writer = new TurnWriter(socket)
-    socket.setNoDelay(true)
     socket.setKeepAlive(true, TCP_KEEPALIVE_MS)
     // Only emitted by plain sockets that came from a proxy, which were opened without "onread".
     socket.on('data', receive)

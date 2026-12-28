@@ -6,7 +6,7 @@ import type { RemoteFile } from '../media/file.ts'
 import { collect } from '../media/pieces.ts'
 
 const UPLOAD_PATH = /^\/(mms|newsletter)\/[\w-]+\/([\w-]+)$/
-const LIFETIME_S = 3600
+const LIFETIME = { ttl: '300', auth_ttl: '21600' }
 
 /** The servers where the files of the messages are. */
 export class MockStorage {
@@ -17,7 +17,7 @@ export class MockStorage {
 
   /** What the clients need to use it. */
   describe(host: string): BinaryNode {
-    return node('media_conn', { auth: this.auth, ttl: String(LIFETIME_S) }, [
+    return node('media_conn', { auth: this.auth, ...LIFETIME }, [
       node('host', { hostname: host, type: 'primary' })
     ])
   }
