@@ -14,7 +14,9 @@ export type {
   Command,
   CommandContext,
   CommandHandler,
-  CommandOptions
+  CommandOptions,
+  CommandRefusal,
+  CommandRouterOptions
 } from './client/command-router.ts'
 export type { ClientEvents, OwnAccount } from './client/events.ts'
 export type { Context, ContextState, Middleware, Next } from './client/middleware.ts'
@@ -27,6 +29,7 @@ export type { DecryptFailure, ErrorCode, MediaFailure } from './errors.ts'
 export type { QrMatrix } from './qr/qr-code.ts'
 
 export type {
+  AlbumContent,
   AudioContent,
   ChoiceContent,
   ContactCard,
@@ -58,6 +61,7 @@ export type {
 } from './messages/events.ts'
 export type { Message, MessageRef, QuotedMessage } from './messages/message.ts'
 export type {
+  AlbumItem,
   OutgoingAudio,
   OutgoingContacts,
   OutgoingContent,
@@ -78,7 +82,9 @@ export type {
 export type { Person } from './messages/person.ts'
 export type { HistoryPart, History } from './history/history.ts'
 export type { MediaFile, MediaKind, RemoteFile, UploadedFile } from './media/file.ts'
+export type { Converter, ConvertibleFile, StickerLook } from './media/converter.ts'
 export type { Media, TransferOptions, UploadOptions } from './media/media.ts'
+export type { StickerCredits } from './media/sticker-file.ts'
 export type { MediaSource } from './media/source.ts'
 
 export type { Communities, NewCommunityOptions } from './groups/communities.ts'

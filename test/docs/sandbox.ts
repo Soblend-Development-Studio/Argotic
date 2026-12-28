@@ -94,13 +94,6 @@ async function install(folder: string): Promise<void> {
     join(packages, 'argotic/package.json'),
     JSON.stringify({ name: 'argotic', type: 'module', exports })
   )
-  // Not a dependency of this project: what matters is what is done with its result.
-  await write(
-    join(packages, 'sharp/index.mjs'),
-    `const image = { resize: () => image, jpeg: () => image, toBuffer: async () => Buffer.alloc(500) }
-     export default () => image`
-  )
-  await write(join(packages, 'sharp/package.json'), '{ "exports": "./index.mjs" }')
   for (const name of ['baileys', 'better-sqlite3', 'ioredis', 'pg']) {
     await symlink(join(ROOT, 'node_modules', name), join(packages, name), 'junction')
   }

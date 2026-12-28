@@ -73,3 +73,11 @@ export class Probe {
     this.pending = []
   }
 }
+
+/** The same for a file that is already in memory. */
+export function probeFile(file: Uint8Array): Pick<Probe, 'details' | 'mimeType'> {
+  const probe = new Probe()
+  probe.push(file)
+  probe.finish()
+  return probe
+}

@@ -17,7 +17,7 @@ import { isOwn, type Origin } from './origin.ts'
 import { parseMessage } from './parse.ts'
 import { personOf, publicJid } from './person.ts'
 import type { SealedBySecret, SecretOwner, SecretUse, SecretVault } from './secrets.ts'
-import { contentKey, contextOf, unwrap } from './structure.ts'
+import { albumOf, contentKey, contextOf, unwrap } from './structure.ts'
 import { EventAnswerType, PinType, ProtocolType } from './traits.ts'
 
 /** Edits that travel encrypted with the secret of the message that they change. */
@@ -156,6 +156,7 @@ export class Announcer {
         quoted: context && this.buildQuoted(context, origin),
         forwarded: context?.isForwarded === true,
         expiresIn: context?.expiration || undefined,
+        album: albumOf(raw),
         raw
       },
       this.actions

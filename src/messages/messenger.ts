@@ -12,6 +12,7 @@ import { BoundedMap } from '../bounded-map.ts'
 import { sha256 } from '../crypto/primitives.ts'
 import { ArgoticError, MediaError } from '../errors.ts'
 import { isEncrypted } from '../media/file.ts'
+import type { Converter } from '../media/converter.ts'
 import type { Media, TransferOptions } from '../media/media.ts'
 import {
   EventResponseMessage,
@@ -26,25 +27,27 @@ import type { Records } from '../store/records.ts'
 import type { WireNames } from './addressing.ts'
 import { Announcer, readStoredMessage, type AnnouncerHost, type Arrival } from './announcer.ts'
 import { attachmentIn, readyFile, type Attachment, type SentFile } from './attachments.ts'
-import { compose } from './compose.ts'
+import { compose, composeAlbum } from './compose.ts'
+import { convertFiles } from './conversion.ts'
 import type { Dispatcher } from './dispatcher.ts'
 import type { EventAnswer, MessagingEvents } from './events.ts'
 import { Inbox } from './inbox.ts'
 import type { Link } from './link.ts'
 import { Message, QuotedMessage, type MessageActions, type MessageRef } from './message.ts'
 import { Outbox, createMessageId, type Delivery, type Roster } from './outbox.ts'
-import type { OutgoingContent, OutgoingText, SendOptions } from './outgoing.ts'
+import type { AlbumItem, OutgoingContent, OutgoingText, SendOptions } from './outgoing.ts'
 import { Receipts } from './receipts.ts'
 import { Retries } from './retries.ts'
 import { Reuploads } from './reuploads.ts'
 import { SecretVault, type SecretOwner } from './secrets.ts'
 import { SentLog } from './sent-log.ts'
-import { withCaption } from './structure.ts'
+import { inAlbum, withCaption } from './structure.ts'
 import { EventAnswerType, PeerRequest, PinType, ProtocolType } from './traits.ts'
 import { TrustTokens } from './trust-tokens.ts'
 
 const ONE_DAY_S = 24 * 3600
 const MAX_TIMERS = 1024
+const MIN_ALBUM_ITEMS = 2
 /** Messages with a key that are remembered, not to send them again from this process. */
 const MAX_KEYS = 256
 
@@ -52,6 +55,7 @@ export interface MessengerHost extends AnnouncerHost {
   readonly names: WireNames
   readonly roster: Roster
   readonly media: Media
+  readonly converter?: Converter
   readonly dispatcher: Dispatcher
   /** Whether others can see that this account has read their messages. */
   sharesReads(): Promise<boolean>
@@ -132,12 +136,50 @@ export class Messenger implements MessageActions {
     const mentions =
       (typeof content === 'object' && 'mentions' in content && content.mentions) || []
     const author = options.quote?.sender?.jid
-    const attachment = attachmentIn(content, isNewsletter(to))
-    const file = attachment && (await this.upload(attachment, isNewsletter(to)))
+    const { ready, file } = await this.prepareFile(content, isNewsletter(to))
     await this.loadNames(to, author ? [...mentions, author] : mentions)
     const { expiresIn = await this.timerOf(to) } = options
     const context = { names: this.names, chat: to, options: { ...options, expiresIn }, file }
-    return this.transmit(to, compose(content, context), { ...options, handle: file?.handle })
+    return this.transmit(to, compose(ready, context), { ...options, handle: file?.handle })
+  }
+
+  async sendAlbum(
+    chat: string,
+    items: readonly AlbumItem[],
+    options: SendOptions = {}
+  ): Promise<Message[]> {
+    const to = toJid(chat)
+    if (items.length < MIN_ALBUM_ITEMS) {
+      throw new ArgoticError('INVALID_ARGUMENT', 'An album needs at least two images or videos')
+    }
+    if (isNewsletter(to) || isBroadcast(to)) {
+      throw new ArgoticError('INVALID_ARGUMENT', 'Albums only work with people and groups')
+    }
+    await this.host.dispatcher.ready()
+    // Everything is uploaded before anything is sent, so that the album arrives whole or not at all.
+    const files = await Promise.all(items.map(item => this.prepareFile(item, false)))
+    const people = items.flatMap(({ mentions = [] }) => mentions)
+    const author = options.quote?.sender?.jid
+    await this.loadNames(to, author ? [...people, author] : people)
+    const { expiresIn = await this.timerOf(to), idempotencyKey, id, ...others } = options
+    const shared = { names: this.names, chat: to }
+    const idOf = (part: string) =>
+      idempotencyKey === undefined
+        ? createMessageId()
+        : createMessageId(sha256(`${to} ${idempotencyKey} ${part}`).subarray(0, 9))
+    const albumId = id ?? idOf('album')
+    const album = await this.keyOf({ id: albumId, chat: to, fromMe: true })
+    const announced = this.transmit(
+      to,
+      composeAlbum(items, { ...shared, options: { ...options, expiresIn } }),
+      { ...others, id: albumId }
+    )
+    const sent = files.map(({ ready, file }, index) => {
+      const message = compose(ready, { ...shared, options: { expiresIn }, file })
+      return this.transmit(to, inAlbum(message, album), { ...others, id: idOf(String(index)) })
+    })
+    const [, ...messages] = await Promise.all([announced, ...sent])
+    return messages
   }
 
   /** Asks for everything that the first message to a chat needs, except for sending it. */
@@ -304,6 +346,17 @@ export class Messenger implements MessageActions {
     }
     file.directPath = await this.reuploads.request(await this.keyOf(message), file.key)
     yield* media.read(file, options)
+  }
+
+  /** What has to be sent once its file is in the servers, if it has one. */
+  private async prepareFile(
+    content: OutgoingContent,
+    forChannel: boolean
+  ): Promise<{ ready: OutgoingContent; file: SentFile | undefined }> {
+    const { converter, media } = this.host
+    const ready = await convertFiles(content, { converter, media })
+    const attachment = attachmentIn(ready, forChannel)
+    return { ready, file: attachment && (await this.upload(attachment, forChannel)) }
   }
 
   private async upload(attachment: Attachment, forChannel: boolean): Promise<SentFile> {

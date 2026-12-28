@@ -109,6 +109,13 @@ export interface GroupInviteContent {
   caption: string | undefined
 }
 
+/** Announces images and videos that come next, each one in its message. */
+export interface AlbumContent {
+  type: 'album'
+  images: number
+  videos: number
+}
+
 /** Somebody pressed a button or chose from a list sent by a business. */
 export interface ChoiceContent {
   type: 'choice'
@@ -124,6 +131,7 @@ export interface UnsupportedContent {
 }
 
 export type MessageContent =
+  | AlbumContent
   | AudioContent
   | ChoiceContent
   | ContactsContent

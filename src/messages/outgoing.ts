@@ -1,4 +1,6 @@
+import type { StickerLook } from '../media/converter.ts'
 import type { MediaSource } from '../media/source.ts'
+import type { StickerCredits } from '../media/sticker-file.ts'
 import type { proto } from '../proto/index.ts'
 import type { Priority } from './dispatcher.ts'
 import type { Message, MessageRef } from './message.ts'
@@ -20,7 +22,10 @@ export interface Captioned {
 }
 
 export interface Illustrated {
-  /** Small JPEG, of about 100 pixels, that is shown until the file is downloaded. */
+  /**
+   * Small JPEG, of about 100 pixels, that is shown until the file is downloaded. The option
+   * `converter` of the client makes the ones of images and videos.
+   */
   thumbnail?: Uint8Array
 }
 
@@ -52,7 +57,10 @@ export interface OutgoingAudio {
   mimeType?: string
   seconds?: number
   viewOnce?: boolean
-  /** Shown as recorded inside the chat. Only Ogg with Opus plays on every phone. */
+  /**
+   * Shown as recorded inside the chat. Only Ogg with Opus plays on every phone, and a `converter`
+   * with FFmpeg turns the rest into it.
+   */
   voice?: boolean
   /** 64 volumes from 0 to 100. */
   waveform?: Uint8Array
@@ -65,8 +73,8 @@ export interface OutgoingDocument extends Captioned, Illustrated {
   pages?: number
 }
 
-export interface OutgoingSticker {
-  /** WebP of 512 by 512 pixels. */
+export interface OutgoingSticker extends StickerCredits, StickerLook {
+  /** WebP of 512 by 512 pixels. With the option `converter` of the client, any image. */
   sticker: MediaSource
   animated?: boolean
 }
@@ -113,6 +121,9 @@ export interface OutgoingRaw {
 
 export type OutgoingMedia =
   OutgoingAudio | OutgoingDocument | OutgoingImage | OutgoingSticker | OutgoingVideo
+
+/** What can go in an album. */
+export type AlbumItem = OutgoingImage | OutgoingVideo
 
 export type OutgoingContent =
   | string

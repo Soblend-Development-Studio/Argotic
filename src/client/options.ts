@@ -1,4 +1,5 @@
 import { ArgoticError } from '../errors.ts'
+import type { Converter } from '../media/converter.ts'
 import type { MediaOptions } from '../media/media.ts'
 import {
   DEFAULT_VERSION,
@@ -33,6 +34,11 @@ export interface ClientOptions extends DialOptions {
    * ones of the last months or all of them. By default, none.
    */
   history?: 'full' | 'off' | 'recent'
+  /**
+   * Makes stickers from any image, thumbnails and voice messages. `sharpConverter` of
+   * `argotic/converter` is one. Without it, files are sent as they are.
+   */
+  converter?: Converter
   /** Pace of what is sent, and what happens when it cannot be sent. */
   queue?: Partial<QueueOptions>
   /** By default it never gives up, and waits up to a minute between attempts. */
@@ -51,6 +57,7 @@ export interface ResolvedOptions {
   session: SessionOptions
   queue: QueueOptions
   media: MediaOptions
+  converter: Converter | undefined
   isOnline: boolean
   wantsHistory: boolean
 }
@@ -97,6 +104,7 @@ export function resolveOptions(options: ClientOptions): ResolvedOptions {
     },
     queue,
     media: { ...dialing, isSecure: url.startsWith('wss:') },
+    converter: options.converter,
     isOnline: options.online ?? false,
     wantsHistory: history !== 'off'
   }

@@ -18,7 +18,7 @@ import type { Media } from '../media/media.ts'
 import type { Emit, EventAnswer } from '../messages/events.ts'
 import type { Message, MessageRef } from '../messages/message.ts'
 import type { Messenger } from '../messages/messenger.ts'
-import type { OutgoingContent, OutgoingText, SendOptions } from '../messages/outgoing.ts'
+import type { AlbumItem, OutgoingContent, OutgoingText, SendOptions } from '../messages/outgoing.ts'
 import { personOf } from '../messages/person.ts'
 import type { Account } from '../session/credentials.ts'
 import type { Query } from '../session/queries.ts'
@@ -63,7 +63,7 @@ export class Client extends EventEmitter<ClientEvents> {
 
   constructor(options: ClientOptions) {
     super()
-    const { session, queue, media, isOnline, wantsHistory } = resolveOptions(options)
+    const { session, queue, media, converter, isOnline, wantsHistory } = resolveOptions(options)
     this.name = session.name
     this.#session = new Session(session, {
       onConnection: state => this.#follow(state),
@@ -78,6 +78,7 @@ export class Client extends EventEmitter<ClientEvents> {
     this.#queue = new SendQueue(this.#session, queue)
     this.#features = new Features(this.#session, {
       media,
+      converter,
       dispatcher: this.#queue,
       emit: this.#announce,
       onHistory: wantsHistory && (part => this.#handOver(part)),
@@ -151,6 +152,14 @@ export class Client extends EventEmitter<ClientEvents> {
   /** `chat` is a phone number, or the address of a person, a group or a channel. */
   send(chat: string, content: OutgoingContent, options?: SendOptions): Promise<Message> {
     return this.#messenger.send(chat, content, options)
+  }
+
+  /**
+   * Sends images and videos together, as an album. The quote and the rest of the options are for all
+   * of them. Resolves with one message for each file.
+   */
+  sendAlbum(chat: string, items: readonly AlbumItem[], options?: SendOptions): Promise<Message[]> {
+    return this.#messenger.sendAlbum(chat, items, options)
   }
 
   /**

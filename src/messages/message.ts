@@ -5,7 +5,7 @@ import { collect, save, toStream } from '../media/pieces.ts'
 import type { proto } from '../proto/index.ts'
 import type { MessageContent } from './content.ts'
 import type { EventAnswer } from './events.ts'
-import type { OutgoingContent, OutgoingText, SendOptions } from './outgoing.ts'
+import type { AlbumItem, OutgoingContent, OutgoingText, SendOptions } from './outgoing.ts'
 import type { Person } from './person.ts'
 
 /** Points to a message. Every message is also a reference to itself. */
@@ -22,6 +22,7 @@ export interface MessageRef {
 /** What can be done with a message. */
 export interface MessageActions {
   send(chat: string, content: OutgoingContent, options?: SendOptions): Promise<Message>
+  sendAlbum(chat: string, items: readonly AlbumItem[], options?: SendOptions): Promise<Message[]>
   react(target: MessageRef, emoji: string): Promise<void>
   edit(target: MessageRef, content: OutgoingText | string): Promise<void>
   delete(target: MessageRef): Promise<void>
@@ -131,6 +132,7 @@ export interface MessageDetails extends QuotedMessageDetails {
   quoted: QuotedMessage | undefined
   forwarded: boolean
   expiresIn: number | undefined
+  album: string | undefined
 }
 
 export class Message extends QuotedMessage {
@@ -145,6 +147,8 @@ export class Message extends QuotedMessage {
   readonly forwarded: boolean
   /** Seconds that the message lasts in a chat with disappearing messages. */
   readonly expiresIn: number | undefined
+  /** Id of the message that announced the album this one belongs to. */
+  readonly album: string | undefined
 
   /** @internal */
   constructor(details: MessageDetails, actions: MessageActions) {
@@ -156,15 +160,17 @@ export class Message extends QuotedMessage {
     this.quoted = details.quoted
     this.forwarded = details.forwarded
     this.expiresIn = details.expiresIn
+    this.album = details.album
   }
 
   /** Answers in the same chat, quoting this message. Statuses are answered in private. */
   reply(content: OutgoingContent, options: SendOptions = {}): Promise<Message> {
-    return this.actions.send(this.isStatus ? this.sender.jid : this.chat, content, {
-      quote: this,
-      expiresIn: this.expiresIn,
-      ...options
-    })
+    return this.actions.send(this.answerChat, content, this.answerOptions(options))
+  }
+
+  /** Answers with images and videos together. */
+  replyAlbum(items: readonly AlbumItem[], options: SendOptions = {}): Promise<Message[]> {
+    return this.actions.sendAlbum(this.answerChat, items, this.answerOptions(options))
   }
 
   /**
@@ -201,5 +207,13 @@ export class Message extends QuotedMessage {
   /** Marks a voice message as played. */
   markPlayed(): Promise<void> {
     return this.actions.markPlayed(this)
+  }
+
+  private get answerChat(): string {
+    return this.isStatus ? this.sender.jid : this.chat
+  }
+
+  private answerOptions(options: SendOptions): SendOptions {
+    return { quote: this, expiresIn: this.expiresIn, ...options }
   }
 }

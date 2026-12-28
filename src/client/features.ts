@@ -17,6 +17,7 @@ import { GroupDirectory } from '../groups/directory.ts'
 import type { GroupEvents } from '../groups/events.ts'
 import { Groups } from '../groups/groups.ts'
 import { History, type HistoryHost } from '../history/history.ts'
+import type { Converter } from '../media/converter.ts'
 import { Media, type MediaOptions } from '../media/media.ts'
 import { WireNames } from '../messages/addressing.ts'
 import type { Dispatcher } from '../messages/dispatcher.ts'
@@ -29,6 +30,7 @@ export type FeatureEvents = AccountEvents & ChannelEvents & GroupEvents & Messag
 
 export interface FeaturesHost {
   media: MediaOptions
+  converter?: Converter
   dispatcher: Dispatcher
   emit: Emit<FeatureEvents>
   /** Receives the chats that there were before. Undefined if they are not wanted. */
@@ -69,6 +71,7 @@ export class Features {
     const messenger = new Messenger(session, {
       names,
       media,
+      converter: host.converter,
       dispatcher: host.dispatcher,
       roster: directory,
       emit,

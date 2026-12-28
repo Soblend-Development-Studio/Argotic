@@ -103,6 +103,11 @@ function parseContent(kind: string, message: proto.Message, wrapped: boolean): M
       }
     case 'eventMessage':
       return parseEvent(message.eventMessage!)
+    case 'albumMessage': {
+      const { expectedImageCount: images = 0, expectedVideoCount: videos = 0 } =
+        message.albumMessage!
+      return { type: 'album', images, videos }
+    }
     case 'groupInviteMessage': {
       const { groupJid, groupName, inviteCode, inviteExpiration, caption } =
         message.groupInviteMessage!

@@ -20,6 +20,7 @@
     "noEmit": true,
     "paths": {
       "argotic": ["./src/index.ts"],
+      "argotic/converter": ["./src/converter/sharp.ts"],
       "argotic/migrate/*": ["./src/migrate/*.ts"],
       "argotic/store/*": ["./src/store/*.ts"],
       "argotic/testing": ["./src/testing/index.ts"]

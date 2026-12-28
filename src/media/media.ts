@@ -15,7 +15,7 @@ import {
 import { HttpClient } from '../transport/http.ts'
 import { mimeTypeOf } from './mime.ts'
 import { pack, type Parcel } from './parcel.ts'
-import { collect, save, toStream } from './pieces.ts'
+import { collect, peek, save, toStream } from './pieces.ts'
 import { MediaServers } from './servers.ts'
 import { isMediaFile, openSource, type MediaSource, type Source } from './source.ts'
 
@@ -104,6 +104,16 @@ export class Media {
     return verifyFile(decryptFile(pieces, deriveFileKeys(file.kind, file.key)), file)
   }
 
+  /** @internal A file that is going to be sent, in memory. */
+  load(source: MediaSource): Promise<Buffer> {
+    return collect(this.open(source, this.signalWith({})).read())
+  }
+
+  /** @internal The same, if it is not larger than the limit. */
+  peek(source: MediaSource, limit: number): ReturnType<typeof peek> {
+    return peek(this.open(source, this.signalWith({})).read(), limit)
+  }
+
   /** Interrupts what is being uploaded and downloaded. */
   close(): void {
     this.closing.abort(new ArgoticError('CONNECTION_CLOSED', 'The client was closed'))
@@ -133,7 +143,10 @@ function chooseMimeType(kind: MediaKind, parcel: Parcel, name: string | undefine
   const byName = name === undefined ? undefined : mimeTypeOf(name)
   if (kind === 'document') return byName ?? parcel.mimeType ?? DEFAULT_MIME_TYPE.document
   if (kind === 'sticker' && parcel.mimeType !== DEFAULT_MIME_TYPE.sticker) {
-    throw new ArgoticError('INVALID_ARGUMENT', 'A sticker has to be a WebP image')
+    throw new ArgoticError(
+      'INVALID_ARGUMENT',
+      'A sticker has to be a WebP image, or the client needs the option "converter"'
+    )
   }
   const known = parcel.mimeType ?? byName ?? DEFAULT_MIME_TYPE[kind]
   // The same containers serve for a video and for only its sound.

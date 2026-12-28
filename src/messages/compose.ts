@@ -6,6 +6,7 @@ import type { WireNames } from './addressing.ts'
 import { composeMedia, withFile, type SentFile } from './attachments.ts'
 import type { Message, MessageRef } from './message.ts'
 import type {
+  AlbumItem,
   OutgoingContacts,
   OutgoingContent,
   OutgoingEvent,
@@ -38,6 +39,14 @@ export interface ComposeContext {
 export function compose(content: OutgoingContent, context: ComposeContext): proto.Message {
   const message = composeContent(typeof content === 'string' ? { text: content } : content, context)
   return withContext(message, optionsContext(context))
+}
+
+/** What goes before the files of an album, so that phones know how many to expect. */
+export function composeAlbum(items: readonly AlbumItem[], context: ComposeContext): proto.Message {
+  const expectedImageCount = items.filter(item => 'image' in item).length
+  const expectedVideoCount = items.length - expectedImageCount
+  const album = { albumMessage: { expectedImageCount, expectedVideoCount } }
+  return withContext(album, optionsContext(context))
 }
 
 function composeContent(

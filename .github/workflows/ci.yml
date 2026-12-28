@@ -22,4 +22,7 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
       - run: npm ci
+      - run: sudo apt-get update -qq && sudo apt-get install -yqq ffmpeg
       - run: npm run check
+        env:
+          ARGOTIC_TEST_FFMPEG: ffmpeg

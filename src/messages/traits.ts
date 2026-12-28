@@ -82,6 +82,7 @@ function typeOf(message: proto.Message, mediaType: string | undefined): string {
 
 function mediaTypeOf(message: proto.Message): string | undefined {
   if (message.extendedTextMessage?.matchedText || message.groupInviteMessage) return 'url'
+  if (message.albumMessage) return 'collection'
   if (message.imageMessage) return 'image'
   if (message.stickerMessage) return 'sticker'
   if (message.documentMessage) return 'document'

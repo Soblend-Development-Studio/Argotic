@@ -15,18 +15,6 @@ declare global {
 }
 `
 
-/** Not a dependency of this project. */
-const SHARP = `
-declare module 'sharp' {
-  interface Image {
-    resize(width: number): Image
-    jpeg(): Image
-    toBuffer(): Promise<Buffer>
-  }
-  export default function sharp(path: string): Image
-}
-`
-
 function readOptions(): ts.CompilerOptions {
   const path = join(ROOT, 'tsconfig.json')
   const config: unknown = ts.readConfigFile(path, file => ts.sys.readFile(file)).config
@@ -36,10 +24,7 @@ function readOptions(): ts.CompilerOptions {
 
 test('the code of the documents has correct types', async () => {
   const snippets = await Promise.all(DOCUMENTS.map(readSnippets))
-  const files = new Map([
-    [join(ROOT, 'test/docs/globals.d.ts'), GLOBALS],
-    [join(ROOT, 'test/docs/sharp.d.ts'), SHARP]
-  ])
+  const files = new Map([[join(ROOT, 'test/docs/globals.d.ts'), GLOBALS]])
   for (const { code, origin } of snippets.flat()) {
     files.set(join(ROOT, 'test/docs', `${origin.replace(/[/:]/g, '-')}.ts`), code)
   }

@@ -55,6 +55,26 @@ function wrapperIn(message: proto.Message): { name: string; message: proto.Messa
   return undefined
 }
 
+/** Values of `associationType`. */
+const IN_ALBUM = 1
+
+/** The same content as a part of an album. */
+export function inAlbum(message: proto.Message, album: proto.MessageKey): proto.Message {
+  const messageAssociation = { associationType: IN_ALBUM, parentMessageKey: album }
+  return {
+    ...message,
+    messageContextInfo: { ...message.messageContextInfo, messageAssociation }
+  }
+}
+
+/** Id of the message that announced the album. */
+export function albumOf(outermost: proto.Message): string | undefined {
+  const { messageAssociation } =
+    outermost.messageContextInfo ?? unwrap(outermost).message.messageContextInfo ?? {}
+  if (messageAssociation?.associationType !== IN_ALBUM) return undefined
+  return messageAssociation.parentMessageKey?.id
+}
+
 type ContentWithContext = { contextInfo?: proto.ContextInfo } | undefined
 
 /** Fields that go along with the content of a message, whatever it is. */

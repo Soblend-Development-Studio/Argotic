@@ -14,6 +14,30 @@ export async function collect(pieces: Pieces): Promise<Buffer> {
   return Buffer.concat(parts)
 }
 
+/**
+ * Reads a file to memory unless it is larger than the limit. In that case `start` is missing, and
+ * `whole` still gives everything, with what had already been read.
+ */
+export async function peek(
+  pieces: Pieces,
+  limit: number
+): Promise<{ start: Buffer | undefined; whole: AsyncIterable<Uint8Array> }> {
+  const iterator = pieces[Symbol.asyncIterator]()
+  const parts: Uint8Array[] = []
+  let size = 0
+  while (size <= limit) {
+    const next = await iterator.next()
+    if (next.done) return { start: Buffer.concat(parts), whole: Readable.from(parts) }
+    parts.push(next.value)
+    size += next.value.length
+  }
+  async function* everything(): AsyncGenerator<Uint8Array> {
+    yield* parts
+    yield* { [Symbol.asyncIterator]: () => iterator }
+  }
+  return { start: undefined, whole: everything() }
+}
+
 /** `path` appears when the file is complete and has been verified, never before. */
 export async function save(pieces: Pieces, path: string): Promise<void> {
   const partial = `${path}.part`

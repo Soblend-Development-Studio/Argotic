@@ -33,6 +33,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./converter": {
+      "types": "./dist/converter/sharp.d.ts",
+      "default": "./dist/converter/sharp.js"
+    },
     "./store/sqlite": {
       "types": "./dist/store/sqlite.d.ts",
       "default": "./dist/store/sqlite.js"
@@ -79,7 +83,8 @@
   "peerDependencies": {
     "better-sqlite3": ">=11",
     "ioredis": ">=5",
-    "pg": ">=8"
+    "pg": ">=8",
+    "sharp": ">=0.33"
   },
   "peerDependenciesMeta": {
     "better-sqlite3": {
@@ -89,6 +94,9 @@
       "optional": true
     },
     "pg": {
+      "optional": true
+    },
+    "sharp": {
       "optional": true
     }
   },
@@ -104,6 +112,7 @@
     "ioredis": "^6.2.0",
     "pg": "^8.23.1",
     "prettier": "^3.10.3",
+    "sharp": "^0.35.6",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.77.0"
   }
