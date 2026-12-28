@@ -86,9 +86,12 @@ export async function pairSession(test: TestSession, phone: MockPhone): Promise<
   return test.session
 }
 
-export async function until(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+export async function until(
+  condition: () => boolean | Promise<boolean>,
+  timeoutMs = 2000
+): Promise<void> {
   const deadline = Date.now() + timeoutMs
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) throw new Error(`Timed out waiting for ${condition.toString()}`)
     await new Promise(resolve => setTimeout(resolve, 2))
   }

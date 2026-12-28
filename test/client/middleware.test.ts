@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { CommandRouter, type Client, type CommandContext } from '../../src/index.ts'
-import type { MockPhone } from '../../src/testing/index.ts'
+import type { MockPhone, MockServer } from '../../src/testing/index.ts'
 import { createClient, linkClient, next } from '../support/client.ts'
 import { startServer, until } from '../support/session.ts'
 
@@ -13,10 +13,10 @@ declare module '../../src/client/middleware.ts' {
 
 async function startScene(
   context: TestContext
-): Promise<{ client: Client; phone: MockPhone; ana: MockPhone }> {
+): Promise<{ server: MockServer; client: Client; phone: MockPhone; ana: MockPhone }> {
   const server = await startServer(context)
   const [phone, ana] = [server.phone('5215550001'), server.phone('5215550002')]
-  return { client: await linkClient(createClient(context, server), phone), phone, ana }
+  return { server, client: await linkClient(createClient(context, server), phone), phone, ana }
 }
 
 test('each middleware surrounds the ones that follow', async context => {
@@ -132,8 +132,96 @@ test('calls the function of each command', async context => {
   ])
   assert.deepEqual(router.commands, [
     { name: 'ping', aliases: [], description: 'Answers pong' },
-    { name: 'Encuesta', aliases: ['poll'], description: undefined }
+    { name: 'Encuesta', aliases: ['poll'] }
   ])
   assert.throws(() => router.command('POLL', () => undefined), { code: 'INVALID_ARGUMENT' })
   assert.throws(() => router.command('dos palabras', () => undefined), { code: 'INVALID_ARGUMENT' })
+})
+
+test('only runs a command where it is allowed, and for whom it is', async context => {
+  const { server, client, phone, ana } = await startScene(context)
+  const [leo, eva] = [server.phone('5215550003'), server.phone('5215550004')]
+  const team = server.group('Equipo', [ana, leo, phone])
+  const refusals: string[] = []
+  const router = new CommandRouter({
+    prefix: '!',
+    onRefused: ({ command, message }, { reason }) => {
+      refusals.push(`${command} ${message.sender.phone}: ${reason}`)
+    }
+  })
+  const ran: string[] = []
+  const note = ({ command, message }: CommandContext) =>
+    ran.push(`${command} ${message.sender.phone}`)
+  router
+    .command('groups', note, { groupsOnly: true })
+    .command('private', note, { privateOnly: true })
+    .command('admins', note, { adminsOnly: true })
+    .command('ban', note, { needsAdmin: true })
+    .command('owner', note, { allow: ['+52 1 555 0003'] })
+    .command('even', note, { allow: ({ args }) => Promise.resolve(Number(args[0]) % 2 === 0) })
+  client.use(router.middleware)
+  const attempts: [MockPhone, typeof team | MockPhone, string][] = [
+    [eva, phone, '!groups'],
+    [ana, team, '!groups'],
+    [ana, team, '!private'],
+    [eva, phone, '!private'],
+    [leo, team, '!admins'],
+    [ana, team, '!admins'],
+    [ana, team, '!ban'],
+    [ana, team, '!owner'],
+    [leo, team, '!owner'],
+    [eva, phone, '!even 3'],
+    [eva, phone, '!even 4']
+  ]
+  for (const [index, [who, where, text]] of attempts.entries()) {
+    await who.send(where, text)
+    await until(() => ran.length + refusals.length === index + 1)
+  }
+  assert.deepEqual(ran, [
+    'groups 5215550002',
+    'private 5215550004',
+    'admins 5215550002',
+    'owner 5215550003',
+    'even 5215550004'
+  ])
+  assert.deepEqual(refusals, [
+    'groups 5215550004: groupsOnly',
+    'private 5215550002: privateOnly',
+    'admins 5215550003: adminsOnly',
+    'ban 5215550002: needsAdmin',
+    'owner 5215550002: notAllowed',
+    'even 5215550004: notAllowed'
+  ])
+  team.promote([phone])
+  await until(() => client.groups.isAdmin(team.jid))
+  await ana.send(team, '!ban')
+  await until(() => ran.at(-1) === 'ban 5215550002')
+})
+
+test('each person waits their own time to repeat a command', async context => {
+  const { server, client, phone, ana } = await startScene(context)
+  const leo = server.phone('5215550003')
+  const router = new CommandRouter({
+    onRefused: ({ message }, refusal) =>
+      refusal.reason === 'cooldown' && message.reply(`Espera ${refusal.seconds} s`)
+  })
+  router.command('dado', ({ message }) => message.reply('4'), { cooldown: 30, aliases: ['d'] })
+  client.use(router.middleware)
+  await ana.send(phone, '/dado')
+  assert.equal((await ana.next('message')).text, '4')
+  await ana.send(phone, '/d')
+  assert.equal((await ana.next('message')).text, 'Espera 30 s')
+  await leo.send(phone, '/dado')
+  assert.equal((await leo.next('message')).text, '4')
+  const now = Date.now()
+  context.mock.method(Date, 'now', () => now + 31_000)
+  await ana.send(phone, '/dado')
+  assert.equal((await ana.next('message')).text, '4')
+})
+
+test('writes the list of its commands', () => {
+  const router = new CommandRouter('!')
+    .command('ping', () => undefined)
+    .command('ban', () => undefined, { usage: '<número>', description: 'Saca a alguien' })
+  assert.equal(router.help(), '!ping\n!ban <número> - Saca a alguien')
 })

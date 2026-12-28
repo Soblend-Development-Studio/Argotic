@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { memoryStore, type Client } from '../../src/index.ts'
+import { memoryStore } from '../../src/index.ts'
 import { Queries, type Query } from '../../src/session/queries.ts'
 import { createClient, linkClient, next } from '../support/client.ts'
-import { startServer } from '../support/session.ts'
+import { startServer, until } from '../support/session.ts'
 
 /** Kinds of queries that a message has to wait for. */
 const NEEDED = new Set(['encrypt', 'usync', 'w:g2'])
@@ -22,15 +21,6 @@ function watchQueries(context: TestContext): string[] {
     }
   )
   return asked
-}
-
-/** The notices of WhatsApp take a moment to be read. */
-async function waitForAdmin(client: Client, group: string, person: string, expected: boolean) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if ((await client.groups.isAdmin(group, person)) === expected) return
-    await sleep(5)
-  }
-  assert.fail(`isAdmin should be ${expected}`)
 }
 
 test('after preparing a chat, its first message does not ask for anything', async context => {
@@ -65,13 +55,13 @@ test('remembers the groups after a restart, and what changed in the meantime', a
   const asked = watchQueries(context)
   const second = createClient(context, server, { store })
   await second.connect()
-  await waitForAdmin(second, group.jid, ana.number, true)
+  await until(() => second.groups.isAdmin(group.jid, ana.number))
   await second.send(group.jid, 'dos')
   assert.ok(!asked.includes('w:g2'))
   assert.equal((await leo.next('message')).text, 'dos')
 
   group.demote([ana])
-  await waitForAdmin(second, group.jid, ana.number, false)
+  await until(async () => !(await second.groups.isAdmin(group.jid, ana.number)))
 })
 
 test('asks again about the groups when WhatsApp says that there were changes', async context => {
