@@ -4,6 +4,7 @@ import { Features, type FeatureEvents } from '../../src/client/features.ts'
 import type { HistoryPart } from '../../src/history/history.ts'
 import { directly } from '../../src/messages/dispatcher.ts'
 import type { Emit } from '../../src/messages/events.ts'
+import type { Query } from '../../src/session/queries.ts'
 import type { Session, SessionOptions } from '../../src/session/session.ts'
 import type { MockPhone } from '../../src/testing/phone.ts'
 import type { MockServer } from '../../src/testing/server.ts'
@@ -73,6 +74,24 @@ export function recordSent(session: Session): BinaryNode[] {
     return deliver.call(session, stanza)
   }
   return sent
+}
+
+/** From now on, the answers to queries of these kinds do not arrive until `release` is called. */
+export function holdAnswers(
+  context: TestContext,
+  session: Session,
+  ...kinds: string[]
+): { asked: string[]; release: () => void } {
+  const asked: string[] = []
+  const { promise: released, resolve: release } = Promise.withResolvers<void>()
+  const { query } = session
+  context.mock.method(session, 'query', async (request: Query) => {
+    asked.push(request.xmlns)
+    const answer = await query.call(session, request)
+    if (kinds.includes(request.xmlns)) await released
+    return answer
+  })
+  return { asked, release }
 }
 
 /** Starts a client linked to a phone. */

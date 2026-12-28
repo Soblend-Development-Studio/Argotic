@@ -218,23 +218,21 @@ export function rosterOf(
   addresses: AddressBook,
   names: WireNames
 ): Roster {
-  return {
-    of: jid => {
-      const group = server.findGroup(jid)
-      if (group) names.learn(jid, group.addressing)
-      for (const { lid, shownJid, username } of group?.members ?? []) {
-        addresses.learn(lid, shownJid)
-        addresses.learnUsername(lid, username)
-      }
-      return Promise.resolve({
-        members: group?.memberJids ?? [],
-        admins: Array.from(group?.admins ?? [], ({ lid }) => lid),
-        expiresIn: group?.settings.expiresIn ?? 0,
-        isAnnouncements: group?.isAnnouncements ?? false
-      })
-    },
-    forget: () => undefined
+  const of = (jid: string) => {
+    const group = server.findGroup(jid)
+    if (group) names.learn(jid, group.addressing)
+    for (const { lid, shownJid, username } of group?.members ?? []) {
+      addresses.learn(lid, shownJid)
+      addresses.learnUsername(lid, username)
+    }
+    return Promise.resolve({
+      members: group?.memberJids ?? [],
+      admins: Array.from(group?.admins ?? [], ({ lid }) => lid),
+      expiresIn: group?.settings.expiresIn ?? 0,
+      isAnnouncements: group?.isAnnouncements ?? false
+    })
   }
+  return { of, refresh: of }
 }
 
 function createCode(): string {

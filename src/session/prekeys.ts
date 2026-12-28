@@ -91,7 +91,7 @@ export async function fetchBundles(
       node(
         'key',
         {},
-        devices.map(jid => node('user', { jid, reason: 'identity' }))
+        devices.map(jid => node('user', { jid }))
       )
     ]
   })

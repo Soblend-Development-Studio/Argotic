@@ -169,6 +169,7 @@ export class MockPhone extends EventEmitter<PhoneEvents> {
       onIdentityChange: () => undefined
     })
     this.addresses = new AddressBook(this.storage)
+    this.addresses.learn(this.jid, this.lid)
     const ask = (query: Query) =>
       new Promise<BinaryNode>(resolve => resolve(host.answer(query, this)))
     this.deviceLists = new DeviceDirectory(this.storage, this.addresses, ask)

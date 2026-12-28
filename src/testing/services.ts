@@ -44,6 +44,10 @@ export function keyService(directory: Directory): Service {
     }
     const wanted = findChild(request, 'key')
     if (wanted) {
+      // Everybody has a private identifier here, and then WhatsApp does not accept the number.
+      if (childrenOf(wanted).some(({ attrs }) => !isLid(attrs.jid!))) {
+        throw new ServiceError(400, 'bad-request')
+      }
       const users = childrenOf(wanted).map(({ attrs }) => {
         const bundle = findBundle(directory, attrs.jid!)
         return node('user', { jid: attrs.jid }, bundle ? describeKeys(bundle) : notFound())

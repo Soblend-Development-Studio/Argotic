@@ -98,7 +98,8 @@ export class Messenger implements MessageActions {
     this.reuploads = new Reuploads(link)
     this.sentLog = new SentLog(link.storage)
     const { tokens, vault, sentLog } = this
-    this.outbox = new Outbox(link, { names, roster, sentLog, tokens })
+    const onError = (cause: unknown) => host.onError(cause)
+    this.outbox = new Outbox(link, { names, roster, sentLog, tokens, onError })
     const retries = new Retries(link, { outbox: this.outbox, roster, sentLog })
     this.receipts = new Receipts(link, names, retries, emit)
     this.announcer = new Announcer(link, vault, this, {
@@ -448,9 +449,9 @@ export class Messenger implements MessageActions {
     const { addresses, devices } = this.link
     await addresses.load([chat, this.ownName, ...people.map(toJid)])
     if (isGroup(chat)) await this.host.roster.of(chat)
-    // The first time, this is also how the private identifier of a person becomes known. Sending
-    // needs our devices too, and asking for everything at once saves a round trip.
-    else if (isPhone(chat)) await devices.load([chat, toUserJid(this.link.account.jid)])
+    // This is how the private identifier of a person becomes known. Sending needs our devices too,
+    // and asking for everything at once saves a round trip.
+    else if (isPhone(chat) && !addresses.lidOf(chat)) await devices.load([chat, this.ownName])
   }
 
   private learnTimer(event: MessagingEvents[keyof MessagingEvents][0]): void {

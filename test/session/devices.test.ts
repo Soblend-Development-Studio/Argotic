@@ -92,7 +92,10 @@ test('understands hosted devices and users without WhatsApp', async context => {
   assert.equal(directory.load(['522@s.whatsapp.net']), undefined)
   assert.equal(queries.length, 1)
 
-  context.mock.timers.tick(24 * 3600 * 1000)
+  const day = 24 * 3600 * 1000
+  context.mock.timers.tick(29 * day)
+  assert.equal(directory.load(['521@s.whatsapp.net']), undefined)
+  context.mock.timers.tick(day)
   await directory.load(['521@s.whatsapp.net'])
-  assert.equal(queries.length, 2, 'lists are refreshed every day')
+  assert.equal(queries.length, 2, 'lists are refreshed every month')
 })

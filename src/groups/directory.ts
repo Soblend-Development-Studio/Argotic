@@ -97,7 +97,7 @@ export class GroupDirectory implements Roster, StanzaHandler {
     const current = this.loading.get(group)
     if (current) return current
     const loading = this.recall(group)
-      .then(async stored => stored ?? this.remember(await this.fetch(group)))
+      .then(stored => stored ?? this.refresh(group))
       .catch((cause: unknown) => {
         if (!(cause instanceof QueryError)) throw cause
         throw new ArgoticError('SEND_FAILED', `This account cannot write in ${group}`, { cause })
@@ -105,6 +105,10 @@ export class GroupDirectory implements Roster, StanzaHandler {
       .finally(() => this.loading.delete(group))
     this.loading.set(group, loading)
     return loading
+  }
+
+  async refresh(group: string): Promise<GroupRoster> {
+    return this.remember(await this.fetch(group))
   }
 
   forget(group: string): void {

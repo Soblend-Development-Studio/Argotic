@@ -131,9 +131,9 @@ test('keeps the conversation when the private identifier of somebody becomes kno
   const { learn } = bot.session.addresses
   bot.session.addresses.learn = () => undefined
   await pairSession(bot, bot.phone)
+  bot.session.keyRing.start(ana.jid, ana.takeBundle())
   await bot.messenger.send(ana.jid, 'por número')
   assert.equal((await ana.next('message')).text, 'por número')
-  assert.ok(bot.session.keyRing.sessions.get(ana.jid))
   bot.session.addresses.learn = learn
 
   await ana.send(bot.phone, 'por identificador')

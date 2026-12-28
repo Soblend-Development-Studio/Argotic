@@ -7,8 +7,11 @@ import { usync, type Ask } from './usync.ts'
 
 const MAX_USERS = 1024
 const MAX_USERS_PER_QUERY = 256
-/** Changes are notified, so this only bounds how long a missed notification can matter. */
-const TRUST_MS = 24 * 3600 * 1000
+/**
+ * Changes are notified, and the server also says when a message has missed a device, so this only
+ * bounds how long a list that nobody uses can be wrong. WhatsApp Web keeps them for 35 days.
+ */
+const TRUST_MS = 30 * 24 * 3600 * 1000
 /** Somebody without WhatsApp may install it at any moment, and nobody notifies that. */
 const TRUST_NOBODY_MS = 10 * 60 * 1000
 
@@ -39,16 +42,33 @@ export class DeviceDirectory {
     })
   }
 
+  /** Loads what is already known about these users, without asking the server. */
+  recall(users: readonly string[]): Promise<void> | undefined {
+    const wait = this.addresses.load(users)
+    if (wait) return wait.then(() => this.recall(users))
+    return this.records.load(users.map(user => this.keyOf(user)))
+  }
+
   /** Loads the lists of these users, asking the server for the ones that are not known. */
   load(users: readonly string[]): Promise<void> | undefined {
-    const wait = this.addresses.load(users)
+    const wait = this.recall(users)
     if (wait) return wait.then(() => this.load(users))
-    const stored = this.records.load(users.map(user => this.keyOf(user)))
-    if (stored) return stored.then(() => this.load(users))
     const unknown = users.filter(user => !this.isKnown(user))
     if (unknown.length === 0) return undefined
     // A notice may make us forget one of the others while the answer comes.
     return this.fetch(unknown).then(() => this.load(users))
+  }
+
+  /** Asks for the lists of these users again. The ones there were are used in the meantime. */
+  async refresh(users: readonly string[]): Promise<void> {
+    await this.addresses.load(users)
+    await this.fetch(users)
+  }
+
+  /** Whether the list of a user, which must be loaded, is there and can be trusted. */
+  isKnown(user: string): boolean {
+    const list = this.records.get(this.keyOf(user))
+    return list !== undefined && list.expiresAt > Date.now()
   }
 
   /** Addresses of the devices of a user, with the server that `user` has. Must be loaded. */
@@ -76,12 +96,7 @@ export class DeviceDirectory {
     return this.addresses.lidOf(user) ?? toUserJid(user)
   }
 
-  private isKnown(user: string): boolean {
-    const list = this.records.get(this.keyOf(user))
-    return list !== undefined && list.expiresAt > Date.now()
-  }
-
-  private async fetch(users: string[]): Promise<void> {
+  private async fetch(users: readonly string[]): Promise<void> {
     const requests: Promise<void>[] = []
     for (let start = 0; start < users.length; start += MAX_USERS_PER_QUERY) {
       requests.push(this.fetchPart(users.slice(start, start + MAX_USERS_PER_QUERY)))
@@ -89,7 +104,7 @@ export class DeviceDirectory {
     await Promise.all(requests)
   }
 
-  private async fetchPart(users: string[]): Promise<void> {
+  private async fetchPart(users: readonly string[]): Promise<void> {
     const answers = await usync(this.ask, {
       mode: 'query',
       context: 'message',

@@ -181,6 +181,8 @@ export class Switchboard {
       const target = this.find(copy.attrs.jid!)
       if (target) this.deliverPrivate(stanza, sender, target, childrenOf(copy))
     }
+    // Copies for the devices that were missing. The rest already have the message.
+    if (stanza.attrs.device_fanout === 'false') return {}
     const naming = isLid(to) ? 'lid' : 'pn'
     const all = [...new Set([recipient, sender.phone])].flatMap(phone => addressesOf(phone, naming))
     const listed = [...copies.map(({ attrs }) => attrs.jid!), addressOf(sender.endpoint, naming)]

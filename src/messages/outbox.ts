@@ -1,4 +1,3 @@
-import { setImmediate as nextTurn } from 'node:timers/promises'
 import {
   STATUS_JID,
   isBroadcast,
@@ -6,7 +5,6 @@ import {
   isLid,
   isNewsletter,
   isPhone,
-  serverOf,
   toJid,
   toUserJid
 } from '../binary/jid.ts'
@@ -15,23 +13,20 @@ import { BoundedMap } from '../bounded-map.ts'
 import { randomBytes, sha256 } from '../crypto/primitives.ts'
 import { ArgoticError, QueryError } from '../errors.ts'
 import { Message, decode, encode, type proto } from '../proto/index.ts'
-import { fetchBundles } from '../session/prekeys.ts'
 import { OutgoingSenderKey } from '../signal/sender-key.ts'
 import type { PreKeyBundle } from '../signal/session.ts'
 import type { WireNames } from './addressing.ts'
+import { LateCopies } from './late-copies.ts'
 import type { Link } from './link.ts'
 import { isOwn } from './origin.ts'
 import { pad } from './padding.ts'
+import { Sealer, isHosted, type Envelopes, type Target } from './sealer.ts'
 import type { SentEntry, SentLog } from './sent-log.ts'
-import { loadSessions } from './signal-sessions.ts'
 import { PeerRequest, ProtocolType, traitsOf, type MessageTraits } from './traits.ts'
 import type { TrustTokens } from './trust-tokens.ts'
 
-/** Encrypting for a device takes up to half a millisecond when its session has to be started. */
-const DEVICES_PER_TURN = 16
-const RESTART_INTERVAL_MS = 3_600_000
-const MAX_RESTARTS_REMEMBERED = 256
 const MESSAGE_ID_PREFIX = '3EB0'
+const MAX_DISPUTES_REMEMBERED = 256
 
 // Values of the `edit` attribute in channels.
 const CHANNEL_EDITED = '3'
@@ -52,7 +47,8 @@ export interface GroupRoster {
 export interface Roster {
   /** The members end up loaded in the address book. */
   of(group: string): Promise<GroupRoster>
-  forget(group: string): void
+  /** Asks for it again. The one there was is used in the meantime. */
+  refresh(group: string): Promise<GroupRoster>
 }
 
 export interface OutgoingMessage {
@@ -75,6 +71,15 @@ export interface Delivery {
   serverId: number | undefined
 }
 
+export interface OutboxParts {
+  names: WireNames
+  roster: Roster
+  sentLog: SentLog
+  tokens: TrustTokens
+  /** Something failed that nobody was waiting for. */
+  onError(cause: unknown): void
+}
+
 export interface ResendRequest {
   receipt: BinaryNode
   device: string
@@ -85,22 +90,18 @@ export interface ResendRequest {
 /** A message that is on its way to the server. */
 interface Departure {
   acknowledgement: Promise<BinaryNode>
+  /** Called with the hash of the devices that the server knows, if it says that some are missing. */
+  onMissing?: (phash: string) => void
+}
+
+/** A message for a person, ready to be encrypted for any of their devices or of ours. */
+interface Letter {
+  /** The person and this account, named in the same way. Only one if they are the same. */
   people: readonly string[]
-  /** Every device that should have received a copy, including this one. */
-  devices: readonly string[]
-}
-
-/** A device and the name of the session with it. */
-interface Target {
-  device: string
-  address: string
-}
-
-interface Envelopes {
-  nodes: BinaryNode[]
-  sealed: Target[]
-  /** Somebody will start a session with this message and needs to know who we are. */
-  introduces: boolean
+  traits: MessageTraits
+  plaintext: Buffer
+  /** What our other devices receive, which also says who the message was for. */
+  ownCopy: Buffer
 }
 
 /** A message encrypted for a group of people. */
@@ -122,36 +123,47 @@ export class Outbox {
   private readonly roster: Roster
   private readonly sentLog: SentLog
   private readonly tokens: TrustTokens
+  private readonly sealer: Sealer
+  private readonly late: LateCopies
   private readonly turns = new Map<string, Promise<void>>()
-  private readonly restarts = new BoundedMap<number>(MAX_RESTARTS_REMEMBERED)
+  /** Hashes of the server that are not like ours in a chat, although we have asked again. */
+  private readonly disputes = new BoundedMap<string>(MAX_DISPUTES_REMEMBERED)
 
-  constructor(
-    link: Link,
-    parts: { names: WireNames; roster: Roster; sentLog: SentLog; tokens: TrustTokens }
-  ) {
+  constructor(link: Link, parts: OutboxParts) {
     this.link = link
     this.names = parts.names
     this.roster = parts.roster
     this.sentLog = parts.sentLog
     this.tokens = parts.tokens
+    this.sealer = new Sealer(link)
+    this.late = new LateCopies(cause => parts.onError(cause))
+  }
+
+  /** Has to be called on each connection. */
+  async resume(): Promise<void> {
+    this.late.resume()
+    await this.prepare()
+  }
+
+  /** Resolves when every device has a copy of what was sent, or after a few seconds. */
+  settle(): Promise<void> {
+    return this.late.settle()
   }
 
   /**
-   * Gets the keys that are missing to write to these people, which saves two round trips to the
-   * first message. Every message also carries a copy for the other devices of this account.
+   * Gets the keys that are missing to write to these people, so that their first message does not
+   * wait for them. Every message also carries a copy for the other devices of this account.
    */
   async prepare(people: readonly string[] = []): Promise<void> {
-    const { account, devices } = this.link
-    const everybody = new Set([...people, toUserJid(account.lid ?? account.jid)])
-    await devices.load([...everybody])
-    const targets = [...everybody].flatMap(person => devices.of(person))
-    await this.openSessions(this.targetsFor(targets.filter(device => !this.isThisDevice(device))))
+    const everybody = [...new Set([...people, this.ownName])]
+    await this.sealer.discover(everybody)
+    await this.sealer.openSessions(this.sealer.targetsFor(this.devicesOf(everybody)))
   }
 
   /** Resolves when the server has the message. */
   async send(message: OutgoingMessage): Promise<Delivery> {
     const { chat, onDeparture } = message
-    const { acknowledgement, people, devices } = await this.inTurn(chat, () => this.depart(message))
+    const { acknowledgement, onMissing } = await this.inTurn(chat, () => this.depart(message))
     if (onDeparture) this.link.storage.journal.afterCommit(onDeparture)
     this.link.storage.journal.flush()
     const { t, error, phash, server_id: serverId } = (await acknowledgement).attrs
@@ -160,11 +172,7 @@ export class Outbox {
         cause: new QueryError(Number(error), '')
       })
     }
-    if (phash && phash !== hashDevices(devices)) {
-      // The server counted other devices, so our lists are out of date.
-      this.roster.forget(chat)
-      for (const person of people) this.link.devices.forget(person)
-    }
+    if (phash) onMissing?.(phash)
     return {
       timestamp: t ? Number(t) * 1000 : this.link.now,
       serverId: serverId ? Number(serverId) : undefined
@@ -199,8 +207,8 @@ export class Outbox {
     const { id, chat, message: sent, timestamp } = entry
     const { account, keyRing } = this.link
     const { receipt, device, attempt, bundle } = request
-    const [target] = this.targetsFor([device])
-    await this.renewSession(target, attempt, bundle)
+    const [target] = this.sealer.targetsFor([device])
+    await this.sealer.renewSession(target, attempt, bundle)
     const shared = isGroup(chat) || isBroadcast(chat)
     if (shared) await keyRing.groupKeys.load([chat])
     else await this.tokens.loadPerson(chat)
@@ -211,9 +219,11 @@ export class Outbox {
     if (groupKey) message = { ...message, ...shareKey(chat, groupKey) }
     else if (isOwn(device, account)) message = copyForOwnDevice(chat, message)
     const envelope = { ...envelopeOf(traits), count: String(attempt) }
-    const { nodes, introduces } = await this.encryptFor([target], () => encode(Message, message), {
-      envelope
-    })
+    const { nodes, introduces } = await this.sealer.encryptFor(
+      [target],
+      () => encode(Message, message),
+      { envelope }
+    )
     if (nodes.length === 0) return
 
     const { from: to, participant, recipient } = receipt.attrs
@@ -245,11 +255,13 @@ export class Outbox {
   /** The same, for any device of this account. */
   async sendToPeer(device: string, message: proto.Message, id = createMessageId()): Promise<void> {
     await this.link.addresses.load([device])
-    const targets = this.targetsFor([device])
-    await this.openSessions(targets)
-    const { nodes, introduces } = await this.encryptFor(targets, () => encode(Message, message), {
-      envelope: { v: '2' }
-    })
+    const targets = this.sealer.targetsFor([device])
+    await this.sealer.openSessions(targets)
+    const { nodes, introduces } = await this.sealer.encryptFor(
+      targets,
+      () => encode(Message, message),
+      { envelope: { v: '2' } }
+    )
     const [envelope] = nodes
     if (!envelope) throw new ArgoticError('SEND_FAILED', `The keys of ${device} are not available`)
     const attributes = { id, type: 'text', category: 'peer', to: device, ...urgencyOf(message) }
@@ -276,14 +288,99 @@ export class Outbox {
     return isNewsletter(chat) ? this.sendToChannel(message) : this.sendToPerson(message)
   }
 
+  /**
+   * Only waits for the phone of the person. Most people have no other device, and it takes a round
+   * trip to know it.
+   */
   private async sendToPerson({ id, chat, message }: OutgoingMessage): Promise<Departure> {
-    const { addresses } = this.link
-    const traits = traitsOf(message)
-    const sealed = await this.sealForPerson(chat, message, traits)
-    const { people, devices, envelopes } = sealed
-    const [to] = people
+    const { devices } = this.link
+    const to = await this.reach(chat)
+    const letter = this.letterFor(to, message)
     await this.tokens.loadPerson(to)
-    this.log(id, to, sealed)
+    this.log(id, to, letter)
+    const targets = this.sealer.targetsFor(this.devicesOf(letter.people))
+    const reachable = await this.sealer.reachable(targets)
+    const ready = reachable.filter(({ device }) => !this.late.isBehind(to, device))
+    const { acknowledgement } = await this.post(id, letter, ready)
+    this.tokens.give(to)
+
+    const served = new Set(ready.map(({ device }) => device))
+    const finish = () => {
+      this.late.add(to, served, () => this.complete(id, letter, served, acknowledgement))
+    }
+    const isSure = letter.people.every(person => devices.isKnown(person))
+    if (isSure && ready.length === targets.length) return { acknowledgement, onMissing: finish }
+    finish()
+    return { acknowledgement }
+  }
+
+  /** Makes sure that the phone of a person can read what is sent, and returns how to name them. */
+  private async reach(person: string): Promise<string> {
+    const { addresses, devices } = this.link
+    await devices.recall([person, this.ownName])
+    const known = addresses.lidOf(person)
+    if (known && (await this.isReachable(known))) return known
+    await this.sealer.discover([person, this.ownName])
+    const to = addresses.lidOf(person) ?? person
+    if (devices.of(to).length === 0) {
+      throw new ArgoticError('NOT_ON_WHATSAPP', `${person} does not have WhatsApp`)
+    }
+    if (!(await this.isReachable(to))) {
+      const everybody = this.devicesOf([to, this.ownName])
+      await this.sealer.openSessions(this.sealer.targetsFor(everybody))
+    }
+    return to
+  }
+
+  private async isReachable(device: string): Promise<boolean> {
+    return (await this.sealer.reachable(this.sealer.targetsFor([device]))).length > 0
+  }
+
+  /** What is not known about somebody is what everybody has: a phone. */
+  private devicesOf(people: readonly string[]): string[] {
+    const { devices } = this.link
+    return people.flatMap(person => {
+      const known = devices.of(person)
+      return known.length > 0 ? known : [person]
+    })
+  }
+
+  private letterFor(to: string, message: proto.Message, chat = to): Letter {
+    const { account } = this.link
+    // Both people must be named in the same way.
+    const own = toUserJid(isLid(to) && account.lid ? account.lid : account.jid)
+    return {
+      people: to === own ? [own] : [to, own],
+      traits: traitsOf(message),
+      plaintext: encode(Message, message),
+      ownCopy: encode(Message, copyForOwnDevice(chat, message))
+    }
+  }
+
+  /** Encrypts something separately for each device of a person, and a copy for the ones of ours. */
+  private seal(
+    { traits, plaintext, ownCopy }: Letter,
+    targets: readonly Target[]
+  ): Promise<Envelopes> {
+    const { account } = this.link
+    return this.sealer.encryptFor(
+      targets,
+      device => (isOwn(device, account) ? ownCopy : plaintext),
+      { envelope: envelopeOf(traits) }
+    )
+  }
+
+  /** Hands a message over to the server for some of its devices. */
+  private async post(
+    id: string,
+    letter: Letter,
+    targets: readonly Target[],
+    extra: Attributes = {}
+  ): Promise<{ acknowledgement: Promise<BinaryNode> }> {
+    const { addresses } = this.link
+    const { people, traits } = letter
+    const [to] = people
+    const { nodes, introduces } = await this.seal(letter, targets)
     const phone = addresses.phoneOf(to)
     const attributes = {
       id,
@@ -291,30 +388,65 @@ export class Outbox {
       to,
       peer_recipient_pn: isPhone(to) ? undefined : phone,
       peer_recipient_username: phone ? undefined : addresses.usernameOf(to),
-      edit: traits.edit
+      edit: traits.edit,
+      ...extra
     }
     const acknowledgement = this.link.deliver(
       node('message', attributes, [
-        node('participants', {}, envelopes.nodes),
-        ...this.companions(envelopes.introduces, traits),
+        node('participants', {}, nodes),
+        ...this.companions(introduces, traits),
         ...this.tokens.nodesFor(to)
       ])
     )
-    this.tokens.give(to)
-    return { acknowledgement, people, devices }
+    return { acknowledgement }
+  }
+
+  /** Gives a message to the devices that did not receive it when it left. */
+  private async complete(
+    id: string,
+    letter: Letter,
+    served: ReadonlySet<string>,
+    acknowledgement: Promise<BinaryNode>
+  ): Promise<void> {
+    const { people } = letter
+    const [to] = people
+    const [answer] = await Promise.all([
+      acknowledgement.catch(() => undefined),
+      this.prepare(people)
+    ])
+    // Whoever sent the message already knows that it failed.
+    if (!answer || answer.attrs.error) return
+    const { phash } = answer.attrs
+    const isRight = () => phash === hashDevices(this.devicesOf(people))
+    if (phash && !isRight() && phash !== this.disputes.get(to)) {
+      await this.link.devices.refresh(people)
+      await this.prepare(people)
+      if (!isRight()) this.disputes.set(to, phash)
+    }
+    const targets = this.sealer.targetsFor(this.devicesOf(people))
+    const missing = targets.filter(({ device }) => !served.has(device))
+    const ready = await this.sealer.reachable(missing)
+    if (ready.length === 0) return
+    const { acknowledgement: last } = await this.post(id, letter, ready, { device_fanout: 'false' })
+    const { error } = (await last).attrs
+    if (error) {
+      const text = `WhatsApp rejected the copies of ${id} for other devices with code ${error}`
+      throw new ArgoticError('SEND_FAILED', text)
+    }
   }
 
   private async sendToGroup({ id, chat, message }: OutgoingMessage): Promise<Departure> {
     const { members } = await this.roster.of(chat)
     const traits = traitsOf(message)
     const sealed = await this.sealForAll(chat, members, message, traits)
-    const { people, devices, envelopes, body } = sealed
+    const { devices, envelopes, body } = sealed
     this.log(id, chat, sealed)
+    const phash = hashDevices(devices)
     const attributes = {
       id,
       type: traits.type,
       to: chat,
-      phash: hashDevices(devices),
+      phash,
       addressing_mode: this.names.addressingOf(chat),
       edit: traits.edit
     }
@@ -325,7 +457,27 @@ export class Outbox {
         body
       ])
     )
-    return { acknowledgement, people, devices }
+    const onMissing = (counted: string) => {
+      if (counted === phash || counted === this.disputes.get(chat)) return
+      this.disputes.set(chat, counted)
+      // If this fails, the server says it again with the next message.
+      this.recount(chat, devices, counted).catch(() => this.disputes.delete(chat))
+    }
+    return { acknowledgement, onMissing }
+  }
+
+  /**
+   * Finds out who is in a group and which devices they have, and gets the keys of the new ones, so
+   * that the next message does not wait for it. They receive this one too, and ask for its key.
+   */
+  private async recount(group: string, known: readonly string[], phash: string): Promise<void> {
+    const { members } = await this.roster.refresh(group)
+    await this.link.devices.refresh(members)
+    const all = this.readersOf(members)
+    if (phash === hashDevices(all)) this.disputes.delete(group)
+    const before = new Set(known)
+    const missing = all.filter(device => !before.has(device))
+    await this.sealer.openSessions(this.sealer.targetsFor(missing))
   }
 
   /** The server does not know who can see a status, so each one has to name everybody. */
@@ -344,7 +496,7 @@ export class Outbox {
         body
       ])
     )
-    return { acknowledgement, people, devices }
+    return { acknowledgement, onMissing: counted => this.distrust(people, devices, counted) }
   }
 
   /**
@@ -354,46 +506,26 @@ export class Outbox {
   private async reactToStatus({ id, chat, message }: OutgoingMessage): Promise<Departure> {
     const { account } = this.link
     const author = message.reactionMessage?.key?.participant ?? toUserJid(account.jid)
-    const traits = traitsOf(message)
-    const { people, devices, envelopes } = await this.sealForPerson(author, message, traits, chat)
+    const letter = this.letterFor(await this.reach(author), message, chat)
+    const { people, traits } = letter
+    await this.prepare(people)
+    const devices = this.devicesOf(people)
+    const { nodes, introduces } = await this.seal(letter, this.sealer.targetsFor(devices))
     const acknowledgement = this.link.deliver(
       node('message', { id, type: traits.type, to: chat, edit: traits.edit }, [
-        node('participants', {}, envelopes.nodes),
-        ...this.companions(envelopes.introduces, traits),
+        node('participants', {}, nodes),
+        ...this.companions(introduces, traits),
         // Statuses always have the part that is for everybody, even if it is empty.
         node('enc', { v: '2', type: 'skmsg' })
       ])
     )
-    return { acknowledgement, people, devices }
+    return { acknowledgement, onMissing: counted => this.distrust(people, devices, counted) }
   }
 
-  /** Encrypts something separately for each device of a person, and a copy for the ones of ours. */
-  private async sealForPerson(
-    person: string,
-    message: proto.Message,
-    traits: MessageTraits,
-    chat?: string
-  ): Promise<Sealed> {
-    const { account, addresses, devices } = this.link
-    await devices.load([person, toUserJid(account.jid)])
-    const to = addresses.lidOf(person) ?? person
-    // Both people must be named in the same way.
-    const own = toUserJid(isLid(to) && account.lid ? account.lid : account.jid)
-    const theirs = devices.of(to)
-    if (theirs.length === 0) {
-      throw new ArgoticError('NOT_ON_WHATSAPP', `${person} does not have WhatsApp`)
-    }
-    const all = to === own ? theirs : [...theirs, ...devices.of(own)]
-    const targets = this.targetsFor(all.filter(device => !this.isThisDevice(device)))
-    await this.openSessions(targets)
-    const plaintext = encode(Message, message)
-    const copy = encode(Message, copyForOwnDevice(chat ?? to, message))
-    const envelopes = await this.encryptFor(
-      targets,
-      device => (isOwn(device, account) ? copy : plaintext),
-      { envelope: envelopeOf(traits) }
-    )
-    return { people: [to, own], devices: all, envelopes, plaintext }
+  /** The next message asks for the devices of these people again if the server counted others. */
+  private distrust(people: readonly string[], devices: readonly string[], counted: string): void {
+    if (counted === hashDevices(devices)) return
+    for (const person of people) this.link.devices.forget(person)
   }
 
   /** Encrypts something once for everybody, with a key that each device receives only once. */
@@ -403,10 +535,10 @@ export class Outbox {
     message: proto.Message,
     traits: MessageTraits
   ): Promise<Sealed & { body: BinaryNode }> {
-    const { devices, keyRing } = this.link
-    await devices.load(people)
-    const all = people.flatMap(person => devices.of(person)).filter(device => !isHosted(device))
-    const targets = this.targetsFor(all.filter(device => !this.isThisDevice(device)))
+    const { keyRing } = this.link
+    await this.sealer.discover(people)
+    const all = this.readersOf(people)
+    const targets = this.sealer.targetsFor(all)
     const { key, envelopes } = await this.shareGroupKey(chat, targets, traits)
     const plaintext = encode(Message, message)
     const body = key.encrypt(pad(plaintext))
@@ -420,9 +552,14 @@ export class Outbox {
     }
   }
 
+  /** The devices that receive what these people are sent in a group. */
+  private readersOf(people: readonly string[]): string[] {
+    return people.flatMap(person => this.link.devices.of(person)).filter(jid => !isHosted(jid))
+  }
+
   /** By default, whoever has the key of the statuses because of the previous ones. */
   private async audienceOf(chat: string, recipients?: readonly string[]): Promise<string[]> {
-    const { account, addresses, devices, keyRing } = this.link
+    const { addresses, devices, keyRing } = this.link
     let people = recipients?.map(toJid)
     if (people) {
       await devices.load(people)
@@ -434,10 +571,10 @@ export class Outbox {
         throw new ArgoticError('INVALID_ARGUMENT', 'The people who can see the status are missing')
       }
     }
-    return [...new Set([...people, toUserJid(account.lid ?? account.jid)])]
+    return [...new Set([...people, this.ownName])]
   }
 
-  private log(id: string, chat: string, { plaintext: message }: Sealed): void {
+  private log(id: string, chat: string, { plaintext: message }: Letter | Sealed): void {
     this.sentLog.add({ id, chat, message, timestamp: this.link.now })
   }
 
@@ -461,7 +598,7 @@ export class Outbox {
       content && encode(Message, content)
     )
     const acknowledgement = this.link.deliver(node('message', attributes, [plaintext]))
-    return Promise.resolve({ acknowledgement, people: [], devices: [] })
+    return Promise.resolve({ acknowledgement })
   }
 
   /**
@@ -486,41 +623,15 @@ export class Outbox {
     const missing = targets.filter(({ address }) => !holders.has(address))
     if (missing.length === 0) return { key, envelopes: NO_ENVELOPES }
 
-    await this.openSessions(missing)
+    await this.sealer.openSessions(missing)
     const share = encode(Message, shareKey(group, key))
     const quiet = traits.quiet && group !== STATUS_JID
-    const envelopes = await this.encryptFor(missing, () => share, {
+    const envelopes = await this.sealer.encryptFor(missing, () => share, {
       envelope: envelopeOf({ mediaType: undefined, quiet })
     })
     for (const { address } of envelopes.sealed) holders.add(address)
     keyRing.groupKeyHolders.set(group, holders)
     return { key, envelopes }
-  }
-
-  /** Devices without a session, because they published no keys, are left out. */
-  private async encryptFor(
-    targets: readonly Target[],
-    plaintextFor: (device: string) => Uint8Array,
-    { envelope }: { envelope: Attributes }
-  ): Promise<Envelopes> {
-    const { keyRing } = this.link
-    const envelopes: Envelopes = { nodes: [], sealed: [], introduces: false }
-    for (let start = 0; start < targets.length; start += DEVICES_PER_TURN) {
-      if (start > 0) await nextTurn()
-      const part = targets.slice(start, start + DEVICES_PER_TURN)
-      await keyRing.sessions.load(part.map(({ address }) => address))
-      for (const target of part) {
-        const { device, address } = target
-        if (!keyRing.sessions.get(address)) continue
-        const { type, body } = keyRing.encrypt(address, pad(plaintextFor(device)))
-        envelopes.introduces ||= type === 'pkmsg'
-        envelopes.nodes.push(
-          node('to', { jid: device }, [node('enc', { ...envelope, type }, body)])
-        )
-        envelopes.sealed.push(target)
-      }
-    }
-    return envelopes
   }
 
   /** What goes along with the encrypted content for everybody. */
@@ -530,54 +641,6 @@ export class Outbox {
     if (introduces && deviceIdentity) nodes.push(node('device-identity', {}, deviceIdentity))
     if (traits?.meta) nodes.push(traits.meta)
     return nodes
-  }
-
-  /** The owners of the devices must be loaded in the address book. */
-  private targetsFor(devices: readonly string[]): Target[] {
-    const { addresses } = this.link
-    return devices.map(device => ({ device, address: addresses.signalAddress(device) }))
-  }
-
-  /** Starts a session with every device that does not have one. */
-  private async openSessions(targets: readonly Target[]): Promise<void> {
-    const { keyRing, ask } = this.link
-    await loadSessions(
-      this.link,
-      targets.map(({ device }) => device)
-    )
-    const strangers = targets.filter(({ address }) => !keyRing.sessions.get(address))
-    if (strangers.length === 0) return
-    const bundles = await fetchBundles(
-      ask,
-      strangers.map(({ device }) => device)
-    )
-    let started = 0
-    for (const { device, address } of strangers) {
-      const bundle = bundles.get(device)
-      if (!bundle) continue
-      if (++started % DEVICES_PER_TURN === 0) await nextTurn()
-      keyRing.start(address, bundle)
-    }
-  }
-
-  private async renewSession(
-    target: Target,
-    attempt: number,
-    bundle: PreKeyBundle | undefined
-  ): Promise<void> {
-    const { keyRing } = this.link
-    const { address } = target
-    await keyRing.sessions.load([address])
-    if (bundle) {
-      keyRing.start(address, bundle)
-      return
-    }
-    const restartedAt = this.restarts.get(address) ?? 0
-    if (attempt > 1 && Date.now() - restartedAt > RESTART_INTERVAL_MS) {
-      this.restarts.set(address, Date.now())
-      keyRing.sessions.delete(address)
-    }
-    await this.openSessions([target])
   }
 
   /** Messages of a chat leave in the order they were sent, however long each takes to prepare. */
@@ -594,9 +657,9 @@ export class Outbox {
     }
   }
 
-  private isThisDevice(device: string): boolean {
+  private get ownName(): string {
     const { jid, lid } = this.link.account
-    return device === jid || device === lid
+    return toUserJid(lid ?? jid)
   }
 }
 
@@ -653,8 +716,4 @@ function shareKey(group: string, key: OutgoingSenderKey): proto.Message {
 
 function envelopeOf({ mediaType, quiet }: Pick<MessageTraits, 'mediaType' | 'quiet'>): Attributes {
   return { v: '2', mediatype: mediaType, 'decrypt-fail': quiet ? 'hide' : undefined }
-}
-
-function isHosted(device: string): boolean {
-  return serverOf(device).startsWith('hosted')
 }

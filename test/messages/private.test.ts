@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { holdAnswers, startBot } from '../support/messages.ts'
 import { startServer, until } from '../support/session.ts'
-import { startBot } from '../support/messages.ts'
 
 test('sends and receives texts in a private chat', async context => {
   const server = await startServer(context)
@@ -47,20 +47,33 @@ test('sends and receives texts in a private chat', async context => {
   assert.deepEqual(bot.errors, [])
 })
 
-test('the first answer to somebody only has to ask for their devices', async context => {
+test('the first answer to somebody does not wait for anything', async context => {
   const server = await startServer(context)
-  const ana = server.phone('5215550002', { name: 'Ana' })
+  const ana = server.phone('5215550002')
   const bot = await startBot(context, server, server.phone('5215550001'))
-  const own = bot.phone.lid
-  await until(() => bot.session.keyRing.sessions.get(own) !== undefined)
+  await until(() => bot.session.keyRing.sessions.get(bot.phone.lid) !== undefined)
   await ana.send(bot.phone, 'hola')
   const received = await bot.event('message')
-  const { mock: queries } = context.mock.method(bot.session, 'query')
+  const { release } = holdAnswers(context, bot.session, 'usync', 'encrypt')
   await received.reply('qué tal')
-  const asked = queries.calls.map(({ arguments: [query] }) => query.xmlns)
-  // Others can happen meanwhile, like the ones of the history, but the message does not wait for them.
-  assert.deepEqual(
-    asked.filter(xmlns => xmlns === 'usync' || xmlns === 'encrypt'),
-    ['usync']
-  )
+  assert.equal((await ana.next('message')).text, 'qué tal')
+  release()
+})
+
+test('asks for the devices and the keys of somebody at the same time', async context => {
+  const server = await startServer(context)
+  const ana = server.phone('5215550002')
+  const bot = await startBot(context, server, server.phone('5215550001'))
+  await until(() => bot.session.keyRing.sessions.get(bot.phone.lid) !== undefined)
+  // Without the private identifier, which comes with the devices, there would be no keys to ask for.
+  await bot.directory.of(server.group('Equipo', [ana, bot.phone]).jid)
+  const { asked, release } = holdAnswers(context, bot.session, 'usync')
+  const sending = bot.messenger.send(ana.jid, 'hola')
+  await until(() => asked.includes('encrypt'))
+  release()
+  await sending
+  // Others can happen meanwhile, like the ones of the history, but the message does not need them.
+  const needed = asked.filter(kind => kind === 'usync' || kind === 'encrypt')
+  assert.deepEqual(needed, ['usync', 'encrypt'])
+  assert.equal((await ana.next('message')).text, 'hola')
 })

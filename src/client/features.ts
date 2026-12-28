@@ -120,7 +120,7 @@ export class Features {
   greet(): void {
     this.presence.announce()
     const { history, messenger, state } = this
-    for (const work of [state.resume(), history.resume(), messenger.outbox.prepare()]) {
+    for (const work of [state.resume(), history.resume(), messenger.outbox.resume()]) {
       work.catch((cause: unknown) => this.host.onError(cause))
     }
   }

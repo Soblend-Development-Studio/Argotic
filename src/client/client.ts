@@ -130,6 +130,7 @@ export class Client extends EventEmitter<ClientEvents> {
    */
   async close(): Promise<void> {
     await this.#queue.drain()
+    await this.#messenger.outbox.settle()
     this.media.close()
     await this.#session.stop()
   }
