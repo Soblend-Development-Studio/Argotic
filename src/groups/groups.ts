@@ -96,6 +96,14 @@ export class Groups {
     return readGroup(description, this.link.addresses)
   }
 
+  /**
+   * Whether somebody is an administrator of the group. By default, this account. It does not ask
+   * WhatsApp if the group is already known.
+   */
+  isAdmin(group: string, person?: string): Promise<boolean> {
+    return this.directory.isAdmin(group, person && toJid(person))
+  }
+
   /** Every group that this account is in, communities included. */
   async list(): Promise<GroupInfo[]> {
     const request = node('participating', {}, [node('participants'), node('description')])

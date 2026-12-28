@@ -8,6 +8,7 @@ export const COLLECTIONS = [
   'app-state-value',
   'chat-timer',
   'devices',
+  'group',
   'group-key',
   'group-key-holders',
   'history',

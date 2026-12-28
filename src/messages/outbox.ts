@@ -41,6 +41,8 @@ const CHANNEL_DELETED = '8'
 export interface GroupRoster {
   /** People in the group, with the identifiers that the group uses. */
   readonly members: readonly string[]
+  /** The ones of them who are administrators, or the owner. */
+  readonly admins: readonly string[]
   /** Seconds that messages last. Zero if they do not disappear. */
   readonly expiresIn: number
   /** It is the group of announcements of a community, where reactions have to be encrypted. */
@@ -62,6 +64,8 @@ export interface OutgoingMessage {
   recipients?: readonly string[]
   /** What the server calls the file of a message for a channel. */
   handle?: string
+  /** Called when the message is on its way, which can be more than once if it is sent again. */
+  onDeparture?: () => void
 }
 
 export interface Delivery {
@@ -133,21 +137,23 @@ export class Outbox {
   }
 
   /**
-   * Every message carries a copy for the other devices of this account. Getting their keys now saves
-   * a round trip to the first person who gets an answer.
+   * Gets the keys that are missing to write to these people, which saves two round trips to the
+   * first message. Every message also carries a copy for the other devices of this account.
    */
-  async prepare(): Promise<void> {
+  async prepare(people: readonly string[] = []): Promise<void> {
     const { account, devices } = this.link
-    const own = toUserJid(account.lid ?? account.jid)
-    await devices.load([own])
-    const others = devices.of(own).filter(device => !this.isThisDevice(device))
-    await this.openSessions(this.targetsFor(others))
+    const everybody = new Set([...people, toUserJid(account.lid ?? account.jid)])
+    await devices.load([...everybody])
+    const targets = [...everybody].flatMap(person => devices.of(person))
+    await this.openSessions(this.targetsFor(targets.filter(device => !this.isThisDevice(device))))
   }
 
   /** Resolves when the server has the message. */
   async send(message: OutgoingMessage): Promise<Delivery> {
-    const { chat } = message
+    const { chat, onDeparture } = message
     const { acknowledgement, people, devices } = await this.inTurn(chat, () => this.depart(message))
+    if (onDeparture) this.link.storage.journal.afterCommit(onDeparture)
+    this.link.storage.journal.flush()
     const { t, error, phash, server_id: serverId } = (await acknowledgement).attrs
     if (error) {
       throw new ArgoticError('SEND_FAILED', `WhatsApp rejected the message with code ${error}`, {

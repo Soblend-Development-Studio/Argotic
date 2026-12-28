@@ -32,7 +32,7 @@ import type { EventAnswer, MessagingEvents } from './events.ts'
 import { Inbox } from './inbox.ts'
 import type { Link } from './link.ts'
 import { Message, QuotedMessage, type MessageActions, type MessageRef } from './message.ts'
-import { Outbox, createMessageId, type Roster } from './outbox.ts'
+import { Outbox, createMessageId, type Delivery, type Roster } from './outbox.ts'
 import type { OutgoingContent, OutgoingText, SendOptions } from './outgoing.ts'
 import { Receipts } from './receipts.ts'
 import { Retries } from './retries.ts'
@@ -138,6 +138,15 @@ export class Messenger implements MessageActions {
     const { expiresIn = await this.timerOf(to) } = options
     const context = { names: this.names, chat: to, options: { ...options, expiresIn }, file }
     return this.transmit(to, compose(content, context), { ...options, handle: file?.handle })
+  }
+
+  /** Asks for everything that the first message to a chat needs, except for sending it. */
+  async prepare(chat: string): Promise<void> {
+    const to = toJid(chat)
+    if (isNewsletter(to) || isBroadcast(to)) return
+    await this.host.dispatcher.ready()
+    await this.loadNames(to, [])
+    await this.outbox.prepare(isGroup(to) ? (await this.host.roster.of(to)).members : [to])
   }
 
   async react(target: MessageRef, emoji: string): Promise<void> {
@@ -335,15 +344,33 @@ export class Messenger implements MessageActions {
     options: SendOptions & { handle?: string } = {}
   ): Promise<Message> {
     const { id = createMessageId(), priority = 'normal', recipients, handle } = options
+    const { waitForServer = true } = options
     const { name } = this.link.account
     const sender = this.ownName
     this.vault.remember({ chat, author: this.names.nameIn(chat, sender), id }, message)
-    const { timestamp, serverId } = await this.host.dispatcher.dispatch(
-      () => this.outbox.send({ id, chat, message, recipients, handle }),
+    const left = Promise.withResolvers<Partial<Delivery>>()
+    const onDeparture = waitForServer ? undefined : () => left.resolve({})
+    const delivery = this.host.dispatcher.dispatch(
+      () => this.outbox.send({ id, chat, message, recipients, handle, onDeparture }),
       { id, chat, priority }
     )
+    if (!waitForServer) this.watch(delivery, left)
+    const { timestamp = this.link.now, serverId } = await (waitForServer ? delivery : left.promise)
     const origin = { chat, sender, fromMe: true }
     return this.announcer.build(message, { id, origin, timestamp, name, serverId })
+  }
+
+  /** Whoever sent the message only finds out about a failure if it happens before it leaves. */
+  private watch(delivery: Promise<Delivery>, left: PromiseWithResolvers<Partial<Delivery>>): void {
+    let hasLeft = false
+    left.promise.then(
+      () => (hasLeft = true),
+      () => undefined
+    )
+    delivery.then(left.resolve, (cause: unknown) => {
+      if (hasLeft) this.host.onError(cause)
+      else left.reject(cause)
+    })
   }
 
   private get ownName(): string {

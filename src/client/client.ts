@@ -153,6 +153,14 @@ export class Client extends EventEmitter<ClientEvents> {
     return this.#messenger.send(chat, content, options)
   }
 
+  /**
+   * Gets ready to write to somebody for the first time, or to a group. Whoever knows in advance who
+   * is going to get an answer can save them that wait.
+   */
+  prepare(chat: string): Promise<void> {
+    return this.#messenger.prepare(chat)
+  }
+
   /** An empty string removes the reaction. */
   react(target: MessageRef, emoji: string): Promise<void> {
     return this.#messenger.react(target, emoji)

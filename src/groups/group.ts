@@ -68,6 +68,12 @@ export function participantsOf(parent: BinaryNode | undefined): string[] {
     .filter(jid => jid !== undefined)
 }
 
+export function adminsOf(parent: BinaryNode | undefined): string[] {
+  return filterChildren(parent, 'participant').flatMap(({ attrs: { jid, type } }) =>
+    jid !== undefined && ROLES[type ?? ''] ? [jid] : []
+  )
+}
+
 /** Loads the people of a list of participants, and learns every identifier of each one. */
 export async function learnParticipants(
   parent: BinaryNode | undefined,

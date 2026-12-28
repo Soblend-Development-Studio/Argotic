@@ -96,7 +96,7 @@ export async function restartBot(
   options: Partial<SessionOptions>
 ): Promise<Bot> {
   const bot = attachMessenger(createSession(context, server, options), phone)
-  await bot.messenger.load()
+  await Promise.all([bot.messenger.load(), bot.directory.load()])
   await bot.session.start()
   return bot
 }

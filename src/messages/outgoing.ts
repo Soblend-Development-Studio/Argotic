@@ -140,6 +140,11 @@ export interface SendOptions {
   idempotencyKey?: string
   /** Id of the message. By default, a random one, or one that comes from `idempotencyKey`. */
   id?: string
+  /**
+   * With false, it does not wait for WhatsApp to say that it has the message: the promise resolves
+   * when it leaves. If something goes wrong after that, it is an `error` event. By default, true.
+   */
+  waitForServer?: boolean
   /** Who can see a status. By default, the same people as the previous one. */
   recipients?: readonly string[]
 }

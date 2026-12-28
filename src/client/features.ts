@@ -109,8 +109,8 @@ export class Features {
   }
 
   /** Reads what the previous process left. */
-  load(): Promise<void> {
-    return this.messenger.load()
+  async load(): Promise<void> {
+    await Promise.all([this.messenger.load(), this.directory.load()])
   }
 
   /** Has to be called on each connection. */
