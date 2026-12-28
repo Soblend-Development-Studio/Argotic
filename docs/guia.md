@@ -670,9 +670,9 @@ import { CommandRouter } from 'argotic'
 
 const router = new CommandRouter({
   prefix: '!',
-  onRefused({ message }, refusal) {
-    if (refusal.reason === 'cooldown') return message.reply(`Espera ${refusal.seconds} segundos`)
-    if (refusal.reason === 'adminsOnly') return message.reply('Solo para administradores')
+  async onRefused({ message }, refusal) {
+    if (refusal.reason === 'cooldown') await message.reply(`Espera ${refusal.seconds} segundos`)
+    if (refusal.reason === 'adminsOnly') await message.reply('Solo para administradores')
   }
 })
 
